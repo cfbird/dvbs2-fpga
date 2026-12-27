@@ -1,0 +1,7 @@
+# fetched code, compiled files, local settings
+ext/
+work/
+decoder/syn/*/build/
+decoder/syn/ise/local.sh
+__pycache__/
+*.cf
