@@ -29,7 +29,8 @@ An open DVB-S2 / DVB-S2X receiver in VHDL for QPSK and 8PSK, from radio samples 
 | `dvb_soft` | soft bits |
 | `dvb_fifo`, `fec_dec` | buffer, LDPC, BCH, descrambling, header check |
 
-- **Modes:** the DVB-S2 and S2X modes below, normal and short frames, roll-off 0.20, with and without pilots.
+- **Modes:** the DVB-S2 and S2X modes below, normal and short frames, with and without pilots.
+- **Roll-off:** 0.20. For 0.25 or 0.35 call `python3 demod/gen_tables.py 0.35` before building; only the numbers of the matched filter change. Checked: the model near the limit of five modes (as good as with 0.20, within 0.04 dB), random starts, and the VHDL front end against the model. No image was built with them yet.
 - **Range:** carrier within ±2.5 % of the symbol rate, clock within ±60 ppm.
 - **Speed:** at least 41 clocks per symbol (checked at 42: every sample taken, every frame after the first right 2 dB above the limit). The decoder holds one frame, so on long frames its time is what the buffer in front of it gives: at least 10 passes in every mode at 42 clocks per symbol, and for normal 8PSK 23/36 13 at 42 clocks, 20 at 64 and 24 at 80. It then stops early instead of losing the next frame; for 8PSK 23/36, 12 passes instead of 25 cost 0.25 dB, 15 cost 0.15 dB.
 - **Loss:** 0.02 to 0.16 dB against a receiver that knows phase, frequency and timing (soft bits compared).
@@ -134,7 +135,7 @@ Two things to know if you write your own:
 - The model's code words equal GNU Radio's for all 34 codes.
 - Faults put in on purpose are found.
 
-Not there yet: 16APSK and up, VL-SNR and the other S2X codes, other roll-offs, streams with several inputs.
+Not there yet: 16APSK and up, VL-SNR and the other S2X codes, the S2X roll-offs 0.05 to 0.15, changing the roll-off while running, streams with several inputs.
 
 ## Additions to ORI's encoder
 

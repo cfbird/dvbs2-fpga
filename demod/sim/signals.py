@@ -15,7 +15,8 @@ def frames(pls, F, seed=1):
     tb.connect(blocks.vector_source_b(list(ts), False), bb, D.dvb_bbscrambler_bb(S, fs, cr), D.dvb_bch_bb(S, fs, cr), ld, D.dvbs2_interleaver_bb(fs, cr, con), D.dvbs2_modulator_bc(fs, cr, con, D.INTERPOLATION_OFF), D.dvbs2_physical_cc(fs, cr, con, D.PILOTS_ON if p else D.PILOTS_OFF, 0), k[2])
     tb.connect(bb, k[0]); tb.connect(ld, k[1]); tb.run(); L = T[pls][3]; s = np.array(k[2].data(), np.complex64)[::2]; assert len(s) >= F * L, (len(s), F * L)
     x = np.array(k[1].data(), np.uint8)[:F * n].reshape(F, n); u = np.array(k[0].data(), np.uint8); K = len(u) // (len(np.array(k[1].data())) // n); return s[:F * L].reshape(F, L), x, u[:F * K].reshape(F, K)
-def channel(s, esn0, cfo=0., ppm=0., pn=0., drift=0., rms=1500., lead=1000, seed=1, roll=.2):
+ROLL = float(open(H + "/../tables.h").readline().split()[-1])      # what gen_tables.py was called with
+def channel(s, esn0, cfo=0., ppm=0., pn=0., drift=0., rms=1500., lead=1000, seed=1, roll=ROLL):
     """Symbols -> 16-bit samples, 2 per symbol.  cfo and drift in turns per symbol (per symbol); pn: phase walk in rad per root symbol."""
     from scipy.signal import upfirdn
     g = np.random.default_rng(seed); s = np.concatenate([g.choice([1, 1j, -1, -1j], lead), s, g.choice([1, 1j, -1, -1j], 300)]); t = np.arange(-24 * 4, 24 * 4 + 1) / 4; h = rrc(t, roll); h /= np.sqrt((h ** 2).sum() / 2)    # so that the matched filter at 2 samples per symbol sees Es = 1 for unit symbols
