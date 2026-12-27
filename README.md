@@ -2,7 +2,7 @@
 
 An open DVB-S2 / DVB-S2X receiver in VHDL for QPSK and 8PSK, from radio samples to checked baseband frames, and additions to [Open Research Institute's DVB-S2 encoder](https://github.com/OpenResearchInstitute/dvb_fpga). ORI has a finished transmit chain and [asked for help with the receiver](https://www.openresearch.institute/2026/02/23/inner-circle-newsletter-january-february-2026/).
 
-**Status:** works in simulation, also on recordings made off the air. It also runs inside a USRP B210: samples sent to the chip over USB come back as exactly the packets the simulation gives. And it has decoded live radio, over a few metres indoors. This is an independent hobby project, not an ORI release.
+**Status:** works in simulation, also on recordings made off the air. It also runs inside a USRP B210: samples sent to the chip over USB come back as exactly the packets the simulation gives. And it decodes live radio, over a few metres indoors. This is an independent hobby project, not an ORI release.
 
 | Path | What it is |
 |---|---|
@@ -11,10 +11,13 @@ An open DVB-S2 / DVB-S2X receiver in VHDL for QPSK and 8PSK, from radio samples 
 | `boards/b210/` | the receiver inside the B210's own FPGA image, a host program, and a simulation of both together |
 | `encoder/patches/` | for ORI's encoder: 16 S2X modes; a corrected dummy frame generator |
 | `encoder/` | tests of the encoder against GNU Radio |
+| `docs/` | pictures |
 
 ## Receiver
 
 `demod/rtl/dvb_rx.vhd` is the whole thing: 16-bit I/Q at two samples per symbol in, baseband frames out in bytes, with the mode, "all checks hold" and "header checksum right". Mode and frame size may change from frame to frame. All arithmetic is in whole numbers.
+
+![Block diagram of the receiver](docs/receiver.svg)
 
 | Block | What it does |
 |---|---|
@@ -69,16 +72,24 @@ Placed and routed without a radio around it; on the Cyclone with a quarter of th
 
 The image uses 56,353 LUTs (61 %), 253 of 268 block RAMs and 161 of 180 multipliers. Placement is a matter of luck at this size: seeds 1 and 2 missed the timing, 3 (the default) meets it. The simulated wrapper, read with the host program's own code, returns every packet of three test mixes. On the chip itself, `make_test.py` samples (QPSK and 8PSK, with and without pilots, 11 dB) gave 178 of 178 packets, byte for byte as simulated. 
 
-Live, 925.1 MHz, 800,000 symbols per second, sent by a bladeRF x40 a few metres away, indoors (2026-12-27):
+**Live** at 925.1 MHz, 800,000 symbols per second, sent by a bladeRF x40 a few metres away, indoors (2026-12-27). Every burst starts out of silence, so its first frame only serves to find the signal:
 
-| Mode, normal frames | Frames decoded |
-|---|---|
-| QPSK 1/2, pilots | 34 of 37 |
-| QPSK 11/20, no pilots | 37 of 37 |
-| 8PSK 23/36, pilots | 51 of 55 |
-| 8PSK 23/36, no pilots | 0 of 55 |
+| Mode, normal frames | Frames sent | Decoded |
+|---|---|---|
+| QPSK 1/2, pilots | 38 | 37 |
+| QPSK 11/20, no pilots | 38 | 37 |
+| 8PSK 23/36, pilots | 56 | 55 |
+| 8PSK 23/36, no pilots | 56 | 53 |
 
-All 2,987 packets that came out were exactly as sent. The last mode was recognised but not decoded. The likely reason is the transmitter: this bladeRF's oscillator is known to wobble in phase when it receives, and the model with the same wobble in the signal loses that mode, and only that one.
+All losses were at the start of a burst. All 4,609 packets that came out were exactly as sent.
+
+![Waterfall of the four bursts](docs/waterfall.png)
+
+The same four bursts in an earlier run, as the B210 recorded them. The left side is weaker because the radio's analog filter was set too narrow, which was a mistake in the host program: the signal sits beside the oscillator, by one symbol rate, so the filter has to reach out to 1.6 times the symbol rate on each side. With the narrow filter one edge came in 13 dB weaker than the other, and 8PSK without pilots lost all of its frames. `dvb_b210_rx` now sets it wide enough; the table above is with the right setting.
+
+<img src="docs/constellation.png" width="560" alt="Constellations of QPSK and 8PSK with the narrow filter and with the tilt taken out">
+
+Symbols from that recording: left as recorded, right with the tilt taken out in software by an equaliser (set with known data from the first quarter, shown on the rest; the phase follows the known data in all four). The number is signal to error. With the tilt taken out, the receiver's exact model decodes 54 of the 56 frames of 8PSK without pilots, as recorded 2.
 
 Ettus' constraint file lets ISE check the radio clock only at 30.72 MHz, half of what it runs at with one channel. The patch adds the missing rule, and `check_timing.sh` checks the finished image for one channel at 56 MHz, the most the program asks for: no errors, slowest path 17.2 ns.
 
@@ -163,4 +174,4 @@ The GHDL simulations are slow, about a minute per 100,000 clocks; the fast ones 
 
 ## Sources and licence
 
-[CERN-OHL-W-2.0](LICENSE), the same as ORI's encoder. The DVB-S2 tables are ORI's; the S2X tables came from [gr-dvbs2rx](https://github.com/igorauad/gr-dvbs2rx), which copied them from EN 302 307-2, and were compared with the standard again. The dummy frame patch builds on tdang08's pull request.
+[CERN-OHL-W-2.0](LICENSE), the same as ORI's encoder. The DVB-S2 tables are ORI's; the S2X tables came from [gr-dvbs2rx](https://github.com/igorauad/gr-dvbs2rx), which copied them from EN 302 307-2, and were compared with the standard again. The dummy frame patch builds on tdang08's pull request. The UHD patch changes Ettus' FPGA code and is under its licence (LGPL-3.0).

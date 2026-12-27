@@ -19,7 +19,7 @@ int main(int c, char** v)
     auto u = uhd::usrp::multi_usrp::make(std::string("type=b200,enable_user_regs,fpga=") + v[1] + ",master_clock_rate=" + std::to_string(MCR));
     u->set_rx_subdev_spec(uhd::usrp::subdev_spec_t("A:A")); auto r = u->get_user_settings_iface(0); u64 s = r->peek64(8); if (s >> 56 != 0xD5) { fprintf(stderr, "this image has no DVB-S2 receiver (register %016llx)\n", (unsigned long long)s); return 1; }
     u->set_rx_rate(RATE); const std::string ant = !test && c > 7 ? v[7] : "RX2", out = test ? (c > 4 ? v[4] : "") : c > 8 ? v[8] : "";
-    u->set_rx_antenna(ant); if (!test) { u->set_rx_freq(uhd::tune_request_t(atof(v[3]), RS)); u->set_rx_gain(atof(v[5])); u->set_rx_bandwidth(std::max(RS * 1.4, 200e3)); } else u->set_rx_gain(0);
+    u->set_rx_antenna(ant); if (!test) { u->set_rx_freq(uhd::tune_request_t(atof(v[3]), RS)); u->set_rx_gain(atof(v[5])); u->set_rx_bandwidth(std::max(RS * 3.6, 200e3)); }      // the signal is RS beside the oscillator, so it reaches out to 1.6 RS: a narrower filter tilts it else u->set_rx_gain(0);
     fprintf(stderr, "clock %.4f MHz, %.0f clocks per symbol, %.1f samples/s, %.0f Hz, gain %.0f, antenna %s\n", u->get_master_clock_rate() / 1e6, 2. * d, u->get_rx_rate(), u->get_rx_freq(), u->get_rx_gain(), ant.c_str());
     FILE* fo = out == "-" ? stdout : out.empty() ? nullptr : fopen(out.c_str(), "wb"); auto st = u->get_rx_stream(uhd::stream_args_t("sc16", "sc16")); std::vector<std::complex<int16_t>> b(st->get_max_num_samps()); uhd::rx_metadata_t md;
     Words w; Transport t; long got = 0, over = 0, bad = 0, fixed = 0, passes = 0, per_code[64] = {}; t.packet = [&](const uint8_t* p, bool) { if (fo) { fwrite(p, 1, 188, fo); } };
