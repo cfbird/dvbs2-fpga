@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: CERN-OHL-W-2.0
+// Reads the 32-bit words of dvb_rx_b210.vhd: baseband frames, their results, readings; and takes the transport stream packets out of the frames.  Used by the host program and by the simulation.
+#pragma once
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <vector>
+struct Words {
+    struct Frame { std::vector<uint8_t> bytes; bool ok, header_ok; int fixed, passes, code, number; };
+    std::function<void(const Frame&)> frame; uint32_t reading[16] = {}; long cut = 0, frames = 0; std::vector<uint8_t> b; bool whole = false, ended = false;
+    void word(uint32_t w) {
+        if (w >> 28 == 4) reading[(w >> 24) & 15] = w & 0xFFFFFF;
+        else if (w >> 28 == 1) { if (w >> 27 & 1) { if (whole) cut++; b.clear(); whole = true; ended = false; } if (whole) { b.push_back(w >> 8 & 255); if (w >> 25 & 1) b.push_back(w & 255); ended = w >> 26 & 1; } }
+        else if (w >> 28 == 2 && whole) { if (ended) { frames++; if (frame) frame({ b, bool(w >> 27 & 1), bool(w >> 26 & 1), int(w >> 22 & 15), int(w >> 16 & 63), int(w >> 8 & 63), int(w & 255) }); } else cut++; whole = false; }
+    }
+};
+// Transport stream out of baseband frames (EN 302 307 clause 5.1): packets run on from frame to frame, their first byte is the checksum of the packet before.
+struct Transport {
+    std::function<void(const uint8_t*, bool)> packet; std::vector<uint8_t> b; int last = -1; uint8_t crc = 0; bool crc_known = false; long good = 0, bad = 0, other = 0;
+    static uint8_t crc8(const uint8_t* p, int n) { uint8_t c = 0; while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = c & 0x80 ? (c << 1) ^ 0xD5 : c << 1; } return c; }
+    void gap() { b.clear(); crc_known = false; last = -1; }
+    void frame(const Words::Frame& f) {
+        if (!f.ok || !f.header_ok || f.bytes.size() < 10) { gap(); return; }
+        const uint8_t* h = f.bytes.data(); int upl = h[2] << 8 | h[3], dfl = (h[4] << 8 | h[5]) / 8, syncd = h[7] << 8 | h[8]; if ((h[0] & 0xEC) != 0xE0) { other++; gap(); return; }      // only a single transport stream without time stamps (ISSY) and without null packets taken out
+        if (upl != 1504 || size_t(dfl) + 10 > f.bytes.size()) { gap(); return; }
+        if (last >= 0 && ((last + 1) & 255) != f.number) gap();
+        last = f.number; const uint8_t *p = h + 10, *e = p + dfl; if (syncd == 0xFFFF) { b.insert(b.end(), p, e); return; }
+        const int k = syncd / 8; if (b.empty()) { if (k > dfl) return; p += k; } else if ((b.size() + k) % 188) { b.clear(); crc_known = false; if (k > dfl) return; p += k; }
+        b.insert(b.end(), p, e); size_t at = 0;
+        for (; at + 188 <= b.size(); at += 188) { bool right = !crc_known || b[at] == crc; if (crc_known && !right) bad++; else good++; crc = crc8(&b[at + 1], 187); crc_known = true; uint8_t t[188]; t[0] = 0x47; for (int i = 1; i < 188; i++) t[i] = b[at + i]; if (packet) packet(t, right); }
+        b.erase(b.begin(), b.begin() + at);
+    }
+};

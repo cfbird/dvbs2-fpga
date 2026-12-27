@@ -24,7 +24,10 @@ entity ldpc_dec is
     m_last    : out std_logic;
     m_data    : out std_logic_vector(7 downto 0);
     m_ok      : out std_logic;                                    -- every check of this frame holds
-    m_iter    : out unsigned(5 downto 0));                        -- iterations used
+    m_iter    : out unsigned(5 downto 0);                         -- iterations used
+    m_code    : out unsigned(5 downto 0);                         -- the frame's code number
+    psk8      : in  std_logic := '0';                             -- taken with code: soft bits come in the order of 8PSK symbols (three thirds of the frame, bit by bit in turn)
+    hurry     : in  std_logic := '0');                            -- stop after the iteration that is running
 end entity;
 architecture rtl of ldpc_dec is
   constant S : positive := 360 / P;
@@ -38,7 +41,8 @@ architecture rtl of ldpc_dec is
   function bits(n : natural) return natural is variable b : natural := 0; begin while 2 ** b <= n loop b := b + 1; end loop; return b; end;
   constant GB : natural := bits(MAX_GROUPS - 1); constant WB : natural := bits(S - 1); constant LB : natural := bits(P - 1); constant EB : natural := GB + WB + LB + 2;
   constant AB : natural := bits(EDGE_ROM'length - 1);
-  type rom_t is array (0 to 2 ** AB - 1) of std_logic_vector(EB - 1 downto 0);
+  constant ROM_SIZE : positive := 2 ** AB;
+  type rom_t is array (0 to ROM_SIZE - 1) of std_logic_vector(EB - 1 downto 0);
   function make_rom return rom_t is variable r : rom_t := (others => (others => '0')); variable x, sh : natural; begin
     for i in EDGE_ROM'range loop
       x := EDGE_ROM(i); sh := (x / 4) mod 360;
@@ -53,6 +57,7 @@ architecture rtl of ldpc_dec is
   constant IDLE : ctl_t := ('0', '0', '0', '0', '0', 0, 0, 0, 0);
   type ctls_t is array (natural range <>) of ctl_t;
   signal c0 : ctl_t; signal c : ctls_t(1 to 11) := (others => IDLE);
+  attribute altera_attribute : string; attribute altera_attribute of c : signal is "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF";      -- Quartus: not into memory, too slow
 
   type state_t is (WAITING, LOOKUP, LOAD, RUN, DRAIN, UNLOAD);
   signal state : state_t := WAITING;
@@ -87,7 +92,15 @@ architecture rtl of ldpc_dec is
   signal fl10, dirty : std_logic; signal clean : natural range 0 to MAX_LAYERS;
 
   -- loading and unloading
-  signal ld_par : std_logic; signal ld_lane : lane_t; signal ld_addr : natural range 0 to ADDRS + S; signal ld_w : word_t; signal ld_l : natural range 0 to MAX_LAYERS;
+  -- a place in the frame: parity part, lane, address, for parity also word and layer
+  type place_t is record par : std_logic; lane : lane_t; addr : natural range 0 to ADDRS + S; w : word_t; l : natural range 0 to MAX_LAYERS; end record;
+  type places_t is array (natural range <>) of place_t;
+  function place(c : code_t; third : natural) return place_t is variable i, q : natural; begin      -- where each third of the frame begins
+    i := third * (c.info + c.layers) * 120; if i < c.info * 360 then return ('0', i mod P, i / P, 0, 0); end if;
+    i := i - c.info * 360; q := i / c.layers; return ('1', q mod P, c.info * S + (i mod c.layers) * S + q / P, q / P, i mod c.layers); end;
+  function places(third : natural) return places_t is variable r : places_t(CODES'range); begin for i in CODES'range loop r(i) := place(CODES(i), third); end loop; return r; end;
+  constant THIRD1 : places_t(CODES'range) := places(1); constant THIRD2 : places_t(CODES'range) := places(2);
+  signal ld : places_t(0 to 2); signal lc : natural range 0 to 2; signal ps8 : std_logic; signal ld_left : natural range 0 to 64800;
   signal ul_addr : natural range 0 to ADDRS; signal ul_v : std_logic_vector(1 to 3); signal ul_busy : std_logic; signal sh : std_logic_vector(P + 6 downto 0); signal cnt : natural range 0 to P + 7; signal left : natural range 0 to MAX_GROUPS * 45;
   signal m_valid_i : std_logic;
 
@@ -96,27 +109,29 @@ architecture rtl of ldpc_dec is
 begin
   assert 360 mod P = 0 and S > 8 and P > 8 report "P must divide 360 and be 9 to 40" severity failure;
   s_ready <= '1' when state = LOAD else '0';
-  m_valid_i <= '1' when cnt >= 8 else '0'; m_valid <= m_valid_i; m_data <= sh(P + 6 downto P - 1); m_last <= '1' when left = 1 and cnt >= 8 else '0'; m_ok <= ok; m_iter <= iter;
+  m_valid_i <= '1' when cnt >= 8 else '0'; m_valid <= m_valid_i; m_data <= sh(P + 6 downto P - 1); m_last <= '1' when left = 1 and cnt >= 8 else '0'; m_ok <= ok; m_iter <= iter; m_code <= to_unsigned(ci, 6);
 
   ---------------------------------------------------------------- control
   c0 <= ('1', pass2, first, '0', '0', j, t, lbase mod (MAX_LAYERS * S), sbase mod (MAX_EDGES * S)) when state = RUN and stop = '0' else IDLE;
-  process (clk) variable n : natural range 0 to EDGE_ROM'length; begin
+  process (clk) variable pl : place_t; begin
     if rising_edge(clk) then
       rom_q <= ROM(e mod 2 ** AB);
       case state is
-        when WAITING => ok <= '0'; ci <= to_integer(code) mod CODES'length; maxit <= max_iter; if max_iter = 0 then maxit <= to_unsigned(1, 6); end if; if s_valid = '1' then state <= LOOKUP; end if;
-        when LOOKUP  => cd <= CODES(ci); ld_par <= '0'; ld_lane <= 0; ld_addr <= 0; ld_w <= 0; ld_l <= 0; state <= LOAD;
+        when WAITING => ok <= '0'; ci <= to_integer(code) mod CODES'length; ps8 <= psk8; maxit <= max_iter; if max_iter = 0 then maxit <= to_unsigned(1, 6); end if; if s_valid = '1' then state <= LOOKUP; end if;
+        when LOOKUP  => cd <= CODES(ci); ld(0) <= ('0', 0, 0, 0, 0); ld(1) <= THIRD1(ci); ld(2) <= THIRD2(ci); lc <= 0; if ps8 = '1' and CODES(ci).order = 1 then lc <= 2; elsif ps8 = '1' and CODES(ci).order = 2 then lc <= 1; end if; ld_left <= (CODES(ci).info + CODES(ci).layers) * 360; state <= LOAD;
         when LOAD    =>
           e <= cd.first; e0 <= cd.first; j <= 0; t <= 0; pass2 <= '0'; first <= '1'; lbase <= 0; sbase <= 0; sbase0 <= 0; layer <= 0; iter <= to_unsigned(1, 6);
           if s_valid = '1' then
-            if ld_par = '0' then                                  -- information: group after group
-              if ld_lane < P - 1 then ld_lane <= ld_lane + 1; else ld_lane <= 0; ld_addr <= ld_addr + 1; if ld_addr = cd.info * S - 1 then ld_par <= '1'; end if; end if;
-            elsif ld_l < cd.layers - 1 then ld_l <= ld_l + 1; ld_addr <= ld_addr + S;      -- parity: bit i of every group, then bit i + 1
+            pl := ld(lc);
+            if pl.par = '0' then                                   -- information: group after group
+              if pl.lane < P - 1 then pl.lane := pl.lane + 1; else pl.lane := 0; pl.addr := pl.addr + 1; if pl.addr = cd.info * S then pl.par := '1'; end if; end if;
+            elsif pl.l < cd.layers - 1 then pl.l := pl.l + 1; pl.addr := pl.addr + S;      -- parity: bit i of every group, then bit i + 1
             else
-              ld_l <= 0;
-              if ld_lane < P - 1 then ld_lane <= ld_lane + 1; ld_addr <= cd.info * S + ld_w;
-              elsif ld_w < S - 1 then ld_lane <= 0; ld_w <= ld_w + 1; ld_addr <= cd.info * S + ld_w + 1;
-              else state <= RUN; end if;
+              pl.l := 0; if pl.lane < P - 1 then pl.lane := pl.lane + 1; else pl.lane := 0; if pl.w < S - 1 then pl.w := pl.w + 1; end if; end if; pl.addr := cd.info * S + pl.w;
+            end if;
+            ld(lc) <= pl; ld_left <= ld_left - 1; if ld_left = 1 then state <= RUN; end if;
+            if ps8 = '1' then                                     -- 0 1 2, or 2 1 0, or 1 0 2
+              if cd.order = 1 then if lc = 0 then lc <= 2; else lc <= lc - 1; end if; elsif cd.order = 2 then if lc = 1 then lc <= 0; elsif lc = 0 then lc <= 2; else lc <= 1; end if; elsif lc = 2 then lc <= 0; else lc <= lc + 1; end if;
             end if;
           end if;
         when RUN     =>
@@ -128,7 +143,7 @@ begin
             else
               pass2 <= '0'; j <= 0;
               if layer < cd.layers - 1 then layer <= layer + 1; e <= e + 1; e0 <= e + 1; sbase <= sbase + S; sbase0 <= sbase + S; lbase <= lbase + S;
-              elsif iter = maxit then state <= DRAIN; drain_n <= 15;
+              elsif iter = maxit or hurry = '1' then state <= DRAIN; drain_n <= 15;
               else layer <= 0; e <= cd.first; e0 <= cd.first; sbase <= 0; sbase0 <= 0; lbase <= 0; first <= '0'; iter <= iter + 1; end if;
             end if;
           end if;
@@ -210,7 +225,7 @@ begin
         line(0)(l) <= q;
         -- 9 -> 10 -> 11: rotate back and write
         y10(l) <= ap9((l + P + P - (sp(9) / 4) * 4) mod P);
-        if state = LOAD then wa(l) <= ld_addr mod ADDRS; wd(l) <= resize(s_llr, 8); if l = ld_lane then we(l) <= s_valid; else we(l) <= '0'; end if;
+        if state = LOAD then wa(l) <= ld(lc).addr mod ADDRS; wd(l) <= resize(s_llr, 8); if l = ld(lc).lane then we(l) <= s_valid; else we(l) <= '0'; end if;
         else
           wd(l) <= y10((l + P - sp(10) mod 4) mod P); we(l) <= c(10).v and c(10).pass2; if l < sp(10) then wa(l) <= ad1(10); else wa(l) <= ad0(10); end if;
         end if;

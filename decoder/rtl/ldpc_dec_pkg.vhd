@@ -6,27 +6,50 @@ package ldpc_dec_pkg is
   constant MAX_LAYERS : natural := 36;    -- layers of 360 checks
   constant MAX_EDGES  : natural := 209;   -- connections (of 360) in one code
   constant MAX_DEGREE : natural := 27;    -- connections of one check
-  type code_t is record first, layers, info : natural; end record;    -- first entry in EDGE_ROM, layers, information groups
+  type code_t is record first, layers, info, order : natural; end record;    -- first entry in EDGE_ROM, layers, information groups, order of the bits in 8PSK symbols (0: 012, 1: 210, 2: 102)
   type codes_t is array (natural range <>) of code_t;
   constant CODES : codes_t(0 to 16) := (
-    0 => (0, 34, 11),  -- short 11_45
-    1 => (136, 36, 9),  -- short 1_4
-    2 => (271, 33, 12),  -- short 4_15
-    3 => (433, 31, 14),  -- short 14_45
-    4 => (588, 30, 15),  -- short 1_3
-    5 => (738, 27, 18),  -- short 2_5
-    6 => (900, 24, 21),  -- short 7_15
-    7 => (1103, 25, 20),  -- short 1_2
-    8 => (1238, 21, 24),  -- short 8_15
-    9 => (1447, 19, 26),  -- short 26_45
-    10 => (1637, 18, 27),  -- short 3_5
-    11 => (1835, 15, 30),  -- short 2_3
-    12 => (1985, 13, 32),  -- short 32_45
-    13 => (2154, 12, 33),  -- short 3_4
-    14 => (2286, 10, 35),  -- short 4_5
-    15 => (2411, 8, 37),  -- short 5_6
-    16 => (2548, 5, 40)  -- short 8_9
+    0 => (0, 34, 11, 0),  -- short 11_45
+    1 => (136, 36, 9, 0),  -- short 1_4
+    2 => (271, 33, 12, 0),  -- short 4_15
+    3 => (433, 31, 14, 0),  -- short 14_45
+    4 => (588, 30, 15, 0),  -- short 1_3
+    5 => (738, 27, 18, 0),  -- short 2_5
+    6 => (900, 24, 21, 2),  -- short 7_15
+    7 => (1103, 25, 20, 0),  -- short 1_2
+    8 => (1238, 21, 24, 2),  -- short 8_15
+    9 => (1447, 19, 26, 2),  -- short 26_45
+    10 => (1637, 18, 27, 1),  -- short 3_5
+    11 => (1835, 15, 30, 0),  -- short 2_3
+    12 => (1985, 13, 32, 0),  -- short 32_45
+    13 => (2154, 12, 33, 0),  -- short 3_4
+    14 => (2286, 10, 35, 0),  -- short 4_5
+    15 => (2411, 8, 37, 0),  -- short 5_6
+    16 => (2548, 5, 40, 0)  -- short 8_9
     );
+  -- outer BCH code: field of 2**16 or 2**14, errors corrected, bytes before and after, alpha ** -(bits - 1)
+  type bch_t is record long_field : boolean; t, bytes_n, bytes_k, beta : natural; end record;
+  type bchs_t is array (natural range <>) of bch_t;
+  constant BCH_CODES : bchs_t(0 to 16) := (
+    0 => (false, 12, 495, 474, 5161),
+    1 => (false, 12, 405, 384, 15335),
+    2 => (false, 12, 540, 519, 5062),
+    3 => (false, 12, 630, 609, 1688),
+    4 => (false, 12, 675, 654, 11934),
+    5 => (false, 12, 810, 789, 4157),
+    6 => (false, 12, 945, 924, 11209),
+    7 => (false, 12, 900, 879, 12597),
+    8 => (false, 12, 1080, 1059, 16175),
+    9 => (false, 12, 1170, 1149, 13763),
+    10 => (false, 12, 1215, 1194, 8256),
+    11 => (false, 12, 1350, 1329, 10645),
+    12 => (false, 12, 1440, 1419, 5370),
+    13 => (false, 12, 1485, 1464, 1567),
+    14 => (false, 12, 1575, 1554, 12035),
+    15 => (false, 12, 1665, 1644, 15709),
+    16 => (false, 12, 1800, 1779, 11367)
+    );
+  constant MAX_BCH_BYTES : natural := 1800;
   type ints_t is array (natural range <>) of natural;
   -- ((group * 360 + place of check 0 in the group) * 2 + "check 0 does not have this one") * 2 + "last of the layer"
   constant EDGE_ROM : ints_t(0 to 2682) := (

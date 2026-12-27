@@ -5,3 +5,6 @@ decoder/syn/*/build/
 decoder/syn/ise/local.sh
 __pycache__/
 *.cf
+demod/syn/*/build*/
+boards/*/local.sh
+build/

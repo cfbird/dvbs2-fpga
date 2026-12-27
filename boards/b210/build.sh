@@ -1,0 +1,18 @@
+#!/bin/bash
+# SPDX-License-Identifier: CERN-OHL-W-2.0
+# Build the B210 image with the DVB-S2 receiver on channel A (channel B does nothing in it).  build.sh [folder with the UHD 4.9.0.1 sources]     Result: build/usrp_b210_dvbs2.bin
+# Nothing is flashed: UHD loads the image over USB when given fpga=<file>; unplugging the radio clears it.
+set -e; P=$(realpath "$(dirname "$0")/../.."); mkdir -p "$P/build"; T=$(realpath "${1:-$HOME/uhd_b210_dvb}"); D=$T/fpga/usrp3/top/b200; set --
+git -C "$T" checkout -q -- fpga; git -C "$T" apply "$P/boards/b210/uhd-v4.9.0.1.patch"
+rm -rf "$D/dvbs2" "$D/build" "$D/build-B210"; mkdir -p "$D/dvbs2"      # never reuse an earlier result
+for f in $(sh "$P/demod/sim/files.sh" all) "$P/boards/b210/dvb_rx_b210.vhd"; do cp "$f" "$D/dvbs2/"; done
+sed -i 's|^\$(COREGEN_DSP_SRCS)$|$(COREGEN_DSP_SRCS) \\\n$(abspath $(wildcard dvbs2/*.vhd))|' "$D/Makefile.b200.inc"
+sed -i 's|^"Register Duplication" TRUE$|"Register Duplication" TRUE \\\n"Starting Placer Cost Table (1-100)" '${SEED:-3}'|' "$D/Makefile.b200.inc"      # another SEED= places everything differently, if the timing is not met
+source "${XILINX_SETTINGS:-$HOME/Xilinx/14.7/ISE_DS/settings64.sh}" >/dev/null
+[ -f "$P/boards/b210/local.sh" ] && source "$P/boards/b210/local.sh"     # your own ISE settings, if any
+make -C "$D" B210; O=$P/build/usrp_b210_dvbs2; rm -f "$O".*
+for x in bin rpt twr syr; do cp "$D/build/usrp_b210_fpga.$x" "$O.$x"; done
+grep -q "dvb_rx_b210" "$O.syr" || { mv "$O.bin" "$O.NO_RECEIVER.bin"; echo "the receiver is not in this image"; exit 1; }
+if ! grep -q "All constraints were met" "$O.twr"; then mv "$O.bin" "$O.TIMING_FAILED.bin"; grep -E "Timing errors:|constraints? not met" "$O.twr" | tail -3; exit 1; fi
+"$P/boards/b210/check_timing.sh" "$D/build-B210" || { mv "$O.bin" "$O.TIMING_FAILED.bin"; exit 1; }      # ISE's own report covers the receiver's clock only partly
+echo "timing met"; grep -E 'Slice LUTs|occupied Slices|RAMB16|RAMB8|DSP48' "$O.rpt" | head

@@ -29,11 +29,12 @@ architecture rtl of ldpc_ram is
 begin
   one : if LO = DEPTH generate ram : entity work.ldpc_ram1 generic map (DEPTH, WIDTH) port map (clk, we, wa, ra, d, q); end generate;
   two : if LO < DEPTH generate
-    signal q0, q1 : std_logic_vector(WIDTH - 1 downto 0); signal we0, we1, hi : std_logic;
+    signal q0, q1 : std_logic_vector(WIDTH - 1 downto 0); signal we0, we1, hi : std_logic; signal wl, rl : natural range 0 to LO - 1; signal wh, rh : natural range 0 to LO / 2 - 1;
   begin
+    wl <= wa mod LO; rl <= ra mod LO; wh <= wa mod (LO / 2); rh <= ra mod (LO / 2);
     we0 <= we when wa < LO else '0'; we1 <= we when wa >= LO else '0';
-    r0 : entity work.ldpc_ram1 generic map (LO, WIDTH) port map (clk, we0, wa mod LO, ra mod LO, d, q0);
-    r1 : entity work.ldpc_ram1 generic map (LO / 2, WIDTH) port map (clk, we1, wa mod (LO / 2), ra mod (LO / 2), d, q1);
+    r0 : entity work.ldpc_ram1 generic map (LO, WIDTH) port map (clk, we0, wl, rl, d, q0);
+    r1 : entity work.ldpc_ram1 generic map (LO / 2, WIDTH) port map (clk, we1, wh, rh, d, q1);
     process (clk) begin if rising_edge(clk) then if ra >= LO then hi <= '1'; else hi <= '0'; end if; end if; end process;
     q <= q1 when hi = '1' else q0;
   end generate;

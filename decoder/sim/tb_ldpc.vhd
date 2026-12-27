@@ -6,7 +6,7 @@ architecture t of tb_ldpc is
   signal clk, rst : std_logic := '1'; signal sv, sr, mv, mr, ml, ok : std_logic := '0'; signal llr : signed(5 downto 0) := (others => '0'); signal code : unsigned(5 downto 0) := (others => '0'); signal mi, it : unsigned(5 downto 0) := (others => '0'); signal md : std_logic_vector(7 downto 0); signal done : boolean := false; signal cyc : integer := 0;
 begin
   clk <= not clk after 5 ns when not done; rst <= '1' when cyc < 10 or (cyc >= RESET_AT and cyc < RESET_AT + 3) else '0'; cyc <= cyc + 1 when rising_edge(clk);
-  dut : entity work.ldpc_dec generic map (P) port map (clk, rst, code, mi, sv, sr, llr, mv, mr, ml, md, ok, it);
+  dut : entity work.ldpc_dec generic map (P) port map (clk, rst, code, mi, sv, sr, llr, mv, mr, ml, md, ok, it, open);
   process file f : text; variable l : line; variable a, b, n : integer; variable s1 : positive := 5; variable s2 : positive := 9; variable u : real; begin
     sv <= '0'; if rst = '1' then wait until rst = '0'; end if; wait until rising_edge(clk); file_open(f, FIN, read_mode);        -- a reset starts the file again
     all_frames : for k in 1 to FRAMES loop

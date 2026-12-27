@@ -1,0 +1,165 @@
+diff --git a/fpga/usrp3/lib/radio_200/radio_legacy.v b/fpga/usrp3/lib/radio_200/radio_legacy.v
+index 76183b4..63a45af 100644
+--- a/fpga/usrp3/lib/radio_200/radio_legacy.v
++++ b/fpga/usrp3/lib/radio_200/radio_legacy.v
+@@ -18,7 +18,9 @@ module radio_legacy
+     parameter NEW_HB_DECIM = 0,
+     parameter SOURCE_FLOW_CONTROL = 0,
+     parameter USER_SETTINGS = 0,
+-    parameter DEVICE = "SPARTAN6"
++    parameter DEVICE = "SPARTAN6",
++    parameter DVB_RX = 0,           // 1: DVB-S2 receiver on the receive samples and user registers (needs USER_SETTINGS)
++    parameter NO_DSP = 0            // 1: this channel has no filters and mixers: it takes commands but neither receives nor transmits
+   )
+   (input radio_clk, input radio_rst,
+    input [31:0] rx, output reg [31:0] tx,
+@@ -165,6 +167,9 @@ module radio_legacy
+       .debug(debug_radio_ctrl_proc));
+ 
+    reg [63:0]     rb_data_user;
++   wire [63:0]    dvb_rdata;
++   wire           strobe_rx, strobe_ddc;       // to the host; from the filters
++   wire [31:0]    sample_rx, sample_ddc;
+ generate
+    if (USER_SETTINGS == 1) begin
+       wire           set_stb_user;
+@@ -210,12 +215,25 @@ generate
+       always @* begin
+          case(rb_addr_user)
+             8'd0 : rb_data_user <= {user_reg_1_value, user_reg_0_value};
+-            default : rb_data_user <= 64'd0;
++            default : rb_data_user <= dvb_rdata;
+          endcase
+       end
+ 
++      if (DVB_RX == 1) begin : with_dvb
++         dvb_rx_b210 dvb_rx_b210
++           (.clk(radio_clk), .rst(radio_rst), .rx_stb(strobe_ddc), .rx_iq(sample_ddc), .out_stb(strobe_rx), .out_iq(sample_rx),
++            .wr_sample(set_stb_user && set_addr_user == 8'd2), .wr_ctrl(set_stb_user && set_addr_user == 8'd3), .wdata(set_data_user),
++            .raddr(rb_addr_user), .rdata(dvb_rdata));
++      end else begin : no_dvb
++         assign dvb_rdata = 64'd0;
++         assign strobe_rx = strobe_ddc;
++         assign sample_rx = sample_ddc;
++      end
++
+    end else begin    //for USER_SETTINGS == 1
+       always @* rb_data_user <= 64'd0;
++      assign strobe_rx = strobe_ddc;
++      assign sample_rx = sample_ddc;
+    end
+ endgenerate
+ 
+@@ -386,12 +404,16 @@ endgenerate
+       .o_tdata(txresp_tdata_r), .o_tlast(txresp_tlast_r), .o_tvalid(txresp_tvalid_r), .o_tready(txresp_tready_r));
+ 
+    wire [31:0]       debug_duc_chain;
++generate if (NO_DSP == 1) begin : no_duc
++   assign tx_fe_i = 24'd0; assign tx_fe_q = 24'd0; assign strobe_tx = 1'b1; assign debug_duc_chain = 32'd0;
++end else begin : with_duc
+    duc_chain #(.BASE(SR_TX_DSP), .DSPNO(0), .WIDTH(24), .NEW_HB_INTERP(NEW_HB_INTERP),.DEVICE(DEVICE)) duc_chain
+      (.clk(radio_clk), .rst(radio_rst), .clr(1'b0),
+       .set_stb(set_stb),.set_addr(set_addr),.set_data(set_data),
+       .tx_fe_i(tx_fe_i),.tx_fe_q(tx_fe_q),
+       .sample(sample_tx), .run(run_tx), .strobe(strobe_tx),
+       .debug(debug_duc_chain) );
++end endgenerate
+ 
+ `ifdef DELETE_FORMAT_CONVERSION
+    assign 	     tx_tdata_i = tx_tdata_r;
+@@ -411,8 +433,6 @@ endgenerate
+    //  RX Chain
+ 
+    wire 	full, eob_rx;
+-   wire 	strobe_rx;
+-   wire [31:0] 	sample_rx;
+    wire [31:0] 	  rx_sid;
+    wire [11:0] 	  rx_seqnum;
+    wire [63:0] rx_tdata_i; wire rx_tlast_i, rx_tvalid_i, rx_tready_i;
+@@ -445,12 +465,16 @@ endgenerate
+    // Digital Loopback TX -> RX (Pipeline immediately inside rx_frontend).
+    wire [31:0] 	     rx_fe = loopback ? tx : rx;
+ 
++generate if (NO_DSP == 1) begin : no_ddc
++   assign sample_ddc = 32'd0; assign strobe_ddc = run_rx; assign debug_ddc_chain = 32'd0;
++end else begin : with_ddc
+    ddc_chain #(.BASE(SR_RX_DSP), .DSPNO(0), .WIDTH(24), .NEW_HB_DECIM(NEW_HB_DECIM), .DEVICE(DEVICE)) ddc_chain
+      (.clk(radio_clk), .rst(radio_rst), .clr(1'b0),
+       .set_stb(set_stb),.set_addr(set_addr),.set_data(set_data),
+       .rx_fe_i({rx_fe[31:16],8'd0}),.rx_fe_q({rx_fe[15:0],8'd0}),
+-      .sample(sample_rx), .run(run_rx), .strobe(strobe_rx),
++      .sample(sample_ddc), .run(run_rx), .strobe(strobe_ddc),
+       .debug(debug_ddc_chain) );
++end endgenerate
+ 
+ `ifdef DELETE_FORMAT_CONVERSION
+    assign 	     rx_prefc_tdata_r = rx_tdata_i;
+diff --git a/fpga/usrp3/top/b200/b200.v b/fpga/usrp3/top/b200/b200.v
+index 811842f..7c58b11 100644
+--- a/fpga/usrp3/top/b200/b200.v
++++ b/fpga/usrp3/top/b200/b200.v
+@@ -281,7 +281,7 @@ module b200 (
+    ///////////////////////////////////////////////////////////////////////
+    wire [9:0] fp_gpio_in, fp_gpio_out, fp_gpio_ddr;
+ 
+-   b200_core #(.EXTRA_BUFF_SIZE(12)) b200_core
++   b200_core #(.EXTRA_BUFF_SIZE(5)) b200_core
+    (
+       .bus_clk(bus_clk), .bus_rst(bus_rst),
+       .tx_tdata(tx_tdata), .tx_tlast(tx_tlast), .tx_tvalid(tx_tvalid), .tx_tready(tx_tready),
+@@ -341,7 +341,7 @@ module b200 (
+     // GPIF2
+     ///////////////////////////////////////////////////////////////////////
+ 
+-   gpif2_slave_fifo32 #(.DATA_RX_FIFO_SIZE(13), .DATA_TX_FIFO_SIZE(13)) slave_fifo32
++   gpif2_slave_fifo32 #(.DATA_RX_FIFO_SIZE(11), .DATA_TX_FIFO_SIZE(11)) slave_fifo32
+     (
+         .gpif_clk(gpif_clk), .gpif_rst(gpif_rst), .gpif_enb(1'b1),
+         .gpif_ctl({GPIF_CTL8, GPIF_CTL6, GPIF_CTL5, GPIF_CTL4}), .fifoadr({GPIF_CTL11,GPIF_CTL12}),
+diff --git a/fpga/usrp3/top/b200/b200_core.v b/fpga/usrp3/top/b200/b200_core.v
+index f03c5ea..e1dd33b 100644
+--- a/fpga/usrp3/top/b200/b200_core.v
++++ b/fpga/usrp3/top/b200/b200_core.v
+@@ -306,7 +306,8 @@ module b200_core
+       .NEW_HB_INTERP(1),
+       .NEW_HB_DECIM(1),
+       .SOURCE_FLOW_CONTROL(0),
+-      .USER_SETTINGS(0),
++      .USER_SETTINGS(1),
++      .DVB_RX(1),
+       .DEVICE("SPARTAN6")
+    ) radio_0 (
+       .radio_clk(radio_clk), .radio_rst(radio_rst),
+@@ -332,13 +333,14 @@ module b200_core
+    assign fe1_gpio_out = fe1_gpio_out32[7:0];
+ 
+    radio_legacy #(
+-      .RADIO_FIFO_SIZE(RADIO_FIFO_SIZE),
+-      .SAMPLE_FIFO_SIZE(SAMPLE_FIFO_SIZE),
++      .RADIO_FIFO_SIZE(9),
++      .SAMPLE_FIFO_SIZE(9),
+       .FP_GPIO(0),
+       .NEW_HB_INTERP(1),
+       .NEW_HB_DECIM(1),
+       .SOURCE_FLOW_CONTROL(0),
+       .USER_SETTINGS(0),
++      .NO_DSP(1),
+       .DEVICE("SPARTAN6")
+    ) radio_1 (
+       .radio_clk(radio_clk), .radio_rst(radio_rst),
+diff --git a/fpga/usrp3/top/b200/timing.ucf b/fpga/usrp3/top/b200/timing.ucf
+index 6264449..20e896b 100644
+--- a/fpga/usrp3/top/b200/timing.ucf
++++ b/fpga/usrp3/top/b200/timing.ucf
+@@ -16,6 +16,11 @@ TIMESPEC "TS_IFCLK" = PERIOD "IFCLK" 10000 ps HIGH 50 %;
+ NET "codec_data_clk_p" TNM_NET = "codec_data_clk_p";
+ TIMESPEC "TS_codec_data_clk_p" = PERIOD "codec_data_clk_p" 16276 ps HIGH 50 %;
+ 
++# With one channel in use, radio_clk is the converter's clock itself, not half of it.  The tools follow only the
++# half-speed branch through the clock switch and check radio_clk at 30.72 MHz; this line asks for 57 MHz.
++NET "radio_clk" TNM_NET = "radio_clk_sync";
++TIMESPEC "TS_radio_clk_single" = FROM "radio_clk_sync" TO "radio_clk_sync" 17500 ps;
++
+ #always use IOB for GPIF pins for awesome timing
+ INST "GPIF_*" IOB = TRUE;
+ 
