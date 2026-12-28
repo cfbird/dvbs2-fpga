@@ -28,7 +28,8 @@ entity dvb_track is
     power     : out unsigned(23 downto 0);
     scale     : out unsigned(15 downto 0);
     overrun   : out std_logic;                                    -- one clock: symbol memory overran before a run could be sent (e.g. pilotless frame too fast)
-    idle      : out std_logic);                                   -- nothing being worked out
+    idle      : out std_logic;                                    -- nothing being worked out
+    leak      : out std_logic);                                   -- timing integrator leak for dvb_front, switched at a fixed symbol (since = 154)
 end entity;
 architecture rtl of dvb_track is
   -- symbols arriving
@@ -36,6 +37,8 @@ architecture rtl of dvb_track is
   type ram_t is array (0 to 2047) of std_logic_vector(17 downto 0); signal ram : ram_t := (others => (others => '0')); signal ram_a : unsigned(10 downto 0); signal ram_q : std_logic_vector(17 downto 0);
   signal sy_v, sy_f, sy_done, sy_found : std_logic; signal sy_mag : unsigned(20 downto 0);
   signal pend, pend_set, h_from_q : std_logic := '0'; signal pend_hstart : unsigned(16 downto 0) := (others => '0'); signal pend_mag : unsigned(20 downto 0) := (others => '0');
+  signal bg_allow, bg_run, bg_chk, bg_acc, bg_clr_pre, bg_jump : std_logic := '0'; signal bg_wait : natural range 0 to 4 := 0; signal bg_hstart : unsigned(16 downto 0) := (others => '0');
+  signal f_leak : std_logic := '1'; signal lset, lval, fset, f_late : std_logic := '0';
   -- frame being received
   signal run, due, clr_due : std_logic; signal h0, blk0, blkstart : unsigned(16 downto 0); signal blk : natural range 0 to 31; signal md : mode_t; signal mlen : unsigned(16 downto 0); signal since, tgt, kp : unsigned(16 downto 0); signal gi : unsigned(16 downto 0);
   signal g_clear, g_step : std_logic; signal g_q : std_logic_vector(1 downto 0); signal in_pil, p0, p1, p2 : std_logic; signal ur : cpx9_t; signal uv, uv0, uv1, uv2, uvz, uvl : std_logic; signal pwr : unsigned(17 downto 0);
@@ -72,7 +75,7 @@ architecture rtl of dvb_track is
   function per_len(l : natural) return natural is begin case l is when 8190 => return 524416; when 5490 => return 782325; when 32490 => return 132193; when others => return 198016; end case; end;      -- 2**32 / length
 begin
   is_apsk <= '1' when APSK and md.bps >= 4 else '0';
-  fcw <= f; locked <= '1' when lk = LOCK else '0'; pls <= cur_pls; like <= h_like; power <= h_pow; scale <= kq_pay when is_apsk = '1' else kq; idle <= '1' when st = READY and due = '0' and ev_pil = '0' and h_busy = '0' and v = "0000000" and sy_done = '0' and b_rest = '1' and b_valid = '0' else '0';
+  fcw <= f; locked <= '1' when lk = LOCK else '0'; pls <= cur_pls; like <= h_like; power <= h_pow; scale <= kq_pay when is_apsk = '1' else kq; leak <= f_leak; idle <= '1' when st = READY and due = '0' and ev_pil = '0' and h_busy = '0' and bg_run = '0' and bg_chk = '0' and bg_acc = '0' and v = "0000000" and sy_done = '0' and b_rest = '1' and b_valid = '0' else '0';
   ------------------------------------------------------------ symbol memory
   wr_valid <= v(1); wr_addr <= n(10 downto 0); ram_a <= h_addr when h_rd = '1' else b_raddr when b_rd = '1' else mem_addr; mem_free <= not h_rd and not b_rd; b_ok <= not h_rd; mem_q <= mem_q_i; mem_q_i <= (signed(ram_q(17 downto 9)), signed(ram_q(8 downto 0)));
   process (clk) begin
@@ -107,8 +110,10 @@ begin
       if clr_pil = '1' then ev_pil <= '0'; end if;
       if v(4) = '1' then
         if run = '1' and since = mlen + 90 then due <= '1'; run <= '0'; pre_on <= '1'; pdp_pre <= (others => '0'); nd_pre <= (others => '0');
-        elsif pre_on = '1' then if APSK then pdp_pre <= pdp_pre + pwr; nd_pre <= nd_pre + 1; end if;
-        elsif run = '1' and in_pil = '0' and since <= mlen and tgt(16) = '0' and is_apsk = '1' then pdp <= pdp + pwr; nd <= nd + 1; end if;
+        else
+          if pre_on = '1' and APSK then pdp_pre <= pdp_pre + pwr; nd_pre <= nd_pre + 1; end if;
+          if run = '1' and in_pil = '0' and since <= mlen and tgt(16) = '0' and is_apsk = '1' then pdp <= pdp + pwr; nd <= nd + 1; end if;
+        end if;
       end if;
       if clr_due = '1' then due <= '0'; end if;
       if st = SCALE_3 then
@@ -117,8 +122,9 @@ begin
       end if;            -- a new frame has begun
       if st = BEGIN_1 then blkstart <= h0 + 90; blk0 <= h0 + 90; end if;
       if pend_set = '1' then pdp_q <= (others => '0'); nd_q <= (others => '0');
-      elsif v(4) = '1' and pend = '1' and APSK then pdp_q <= pdp_q + pwr; nd_q <= nd_q + 1; end if;
-      if st = READY and lk = SEARCH then run <= '0'; due <= '0'; ev_pil <= '0'; pre_on <= '0'; end if;
+      elsif v(4) = '1' and pend = '1' and APSK and nd_q /= 2047 then pdp_q <= pdp_q + pwr; nd_q <= nd_q + 1; end if;
+      if (st = READY and lk = SEARCH) or bg_jump = '1' then run <= '0'; due <= '0'; ev_pil <= '0'; if bg_jump = '0' then pre_on <= '0'; end if; end if;
+      if bg_clr_pre = '1' then pre_on <= '0'; end if;
       if h_start = '1' and h_search = '1' then
         pre_on <= '1';
         if h_from_q = '1' then pdp_pre <= pdp_q; nd_pre <= nd_q; else pdp_pre <= (others => '0'); nd_pre <= (others => '0'); end if;
@@ -161,19 +167,49 @@ begin
     end if;
   end process;
   ------------------------------------------------------------ the worker: one thing after the other
-  process (clk) variable u : unsigned(17 downto 0); variable left : natural range 0 to 2047; variable u27 : unsigned(26 downto 0); variable s34 : signed(33 downto 0); variable s18 : signed(17 downto 0); variable ks : unsigned(15 downto 0); variable u24 : unsigned(23 downto 0); variable u26 : unsigned(25 downto 0); variable u25 : unsigned(24 downto 0); variable sq_rem, sq_tri : unsigned(14 downto 0); variable age_s, hdr_age, pend_age : unsigned(16 downto 0); begin
+  process (clk) variable u : unsigned(17 downto 0); variable left : natural range 0 to 2047; variable u27 : unsigned(26 downto 0); variable s34 : signed(33 downto 0); variable s18 : signed(17 downto 0); variable ks : unsigned(15 downto 0); variable u24 : unsigned(23 downto 0); variable u26 : unsigned(25 downto 0); variable u25 : unsigned(24 downto 0); variable sq_rem, sq_tri : unsigned(14 downto 0); variable age_s, hdr_age, pend_age : unsigned(16 downto 0); variable lim_c : unsigned(9 downto 0); variable bg_win, bg_busy, pil_ok : boolean; begin
     if rising_edge(clk) then
-      h_start <= '0'; h_from_q <= '0'; pend_set <= '0'; a_start <= '0'; d_start <= '0'; j_valid <= '0'; clr_due <= '0'; clr_pil <= '0'; frame <= '0'; missed <= '0'; b_start <= '0'; b_next <= '0'; b_flush <= '0'; b_clear <= '0'; b_abort <= '0'; overrun <= '0'; x_go <= '0';
+      h_start <= '0'; h_from_q <= '0'; pend_set <= '0'; bg_clr_pre <= '0'; bg_jump <= '0'; a_start <= '0'; d_start <= '0'; j_valid <= '0'; clr_due <= '0'; clr_pil <= '0'; frame <= '0'; missed <= '0'; b_start <= '0'; b_next <= '0'; b_flush <= '0'; b_clear <= '0'; b_abort <= '0'; overrun <= '0'; x_go <= '0';
       late <= '0'; if since(16) = '0' and since >= 154 then late <= '1'; end if; if jset = '1' and late = '1' then f <= f - jump; jset <= '0'; end if;      -- 64 symbols after the header
+      if lset = '1' and late = '1' then f_leak <= lval; lset <= '0'; end if;
+      f_late <= '0'; if since(16) = '0' and ((np = '1' and since >= 480) or since >= 1400) then f_late <= '1'; end if;
+      if fset = '1' and f_late = '1' then f <= f - shift_left(resize((signed('0' & h_step & '0') - 17) * to_signed(1573, 12), 32), 11); fset <= '0'; end if;
       hdr_age := n - (h0 + mlen); pend_age := n - pend_hstart;
-      -- keep the strongest trigger seen while the header decoder is busy (or during the end of VERIFY)
-      if sy_done = '1' and sy_f = '1' and enough = 91 and ((lk = SEARCH and (st = SRCH_W or st = SRCH_1 or (st = SRCH_2 and h_ok = '0'))) or (lk = VERIFY and ((run = '1' and since >= mlen) or st = HDR_W or st = HDR_1 or (st = HDR_2 and h_ok = '0')))) then
+      bg_win := lk = LOCK and run = '1' and bg_allow = '1' and late = '1' and since(16) = '0' and since <= mlen - 300;
+      bg_busy := bg_run = '1' or bg_chk = '1' or bg_acc = '1';
+      -- background search while LOCKED after missed header(s): launches & completes without blocking pilot/blind tracking
+      if bg_run = '1' and h_done = '1' then
+        bg_run <= '0';
+        if bg_allow = '1' then bg_chk <= '1'; bg_wait <= 0; m_pls <= h_pls; else bg_clr_pre <= '1'; end if;
+      elsif bg_chk = '1' then
+        if bg_wait = 4 then
+          bg_chk <= '0';
+          if h_ok = '1' and bg_allow = '1' then bg_acc <= '1'; else bg_clr_pre <= '1'; end if;
+        else bg_wait <= bg_wait + 1; end if;
+      end if;
+      if bg_win and not bg_busy and sy_done = '1' then
+        if pend = '1' and pend_age(16 downto 10) = "0000000" and (sy_f = '0' or enough /= 91 or sy_mag <= pend_mag) then
+          bg_hstart <= pend_hstart; h_first <= pend_hstart(10 downto 0); h_search <= '1'; h_start <= '1'; h_from_q <= '1'; bg_run <= '1';
+          if sy_f = '1' and enough = 91 then pend_hstart <= n - 90; pend_mag <= sy_mag; pend_set <= '1'; else pend <= '0'; end if;
+        elsif sy_f = '1' and enough = 91 then
+          bg_hstart <= n - 90; h_first <= n(10 downto 0) - 90; h_search <= '1'; h_start <= '1'; pend <= '0'; bg_run <= '1';
+        elsif pend = '1' then
+          pend <= '0';
+        end if;
+      -- keep the strongest trigger seen while the header decoder is busy, during end of VERIFY, or during locked missed-header windows
+      elsif sy_done = '1' and sy_f = '1' and enough = 91 and (
+          (lk = SEARCH and (st = SRCH_W or st = SRCH_1 or (st = SRCH_2 and h_ok = '0'))) or
+          (lk = VERIFY and ((run = '1' and since >= mlen) or st = HDR_W or st = HDR_1 or (st = HDR_2 and h_ok = '0'))) or
+          (lk = LOCK and bg_allow = '1' and bg_acc = '0' and since /= mlen + 90 and (not bg_win or bg_busy)) or
+          (lk = LOCK and bg_allow = '0' and since(16) = '0' and since > mlen + 90 and (st = HDR_W or st = HDR_1 or (st = HDR_2 and h_ok = '0') or (st = READY and due = '1')))) then
         if pend = '0' or sy_mag > pend_mag then pend <= '1'; pend_hstart <= n - 90; pend_mag <= sy_mag; pend_set <= '1'; end if;
       end if;
-      if np = '1' and np_over = '0' and (b_over = '1' or (due = '1' and b_done = '0' and hdr_age >= 1900)) then
+      if np = '1' and np_over = '0' and bg_acc = '0' and (b_over = '1' or (due = '1' and b_done = '0' and hdr_age >= 1900)) then
         np_over <= '1'; b_abort <= '1'; b_clear <= '1'; b_flush_on <= '0'; if good = '1' then overrun <= '1'; end if;
       end if;
-      lim <= resize(h_pow * to_unsigned(260, 10), 34); if h_search = '1' then lim <= resize(h_pow * to_unsigned(434, 10), 34); end if;      -- 12 and 20 of 90
+      if h_search = '0' then lim_c := to_unsigned(260, 10); elsif lk = LOCK then lim_c := to_unsigned(608, 10); else lim_c := to_unsigned(434, 10); end if;      -- 12, 20 and 28 of 90
+      lim <= resize(h_pow * lim_c, 34);
+      if st = PIL_2 or st = LEV_1 then sr <= lzr * lzr; si <= lzi * lzi; end if;
       h_ok <= '0'; if h_like > lim and rom_md.len /= 0 then h_ok <= '1'; end if;
       q1 <= c3r * c1r; q2 <= c3i * c1i; q3 <= c3i * c1r; q4 <= c3r * c1i;      -- c3 * conj(c1)
       case st is
@@ -189,16 +225,20 @@ begin
                 pend <= '0';
               end if;
             end if;
+          elsif bg_acc = '1' then
+            bg_acc <= '0'; bg_allow <= '0'; bg_jump <= '1'; miss <= 0; pend <= '0'; np_over <= '0'; b_flush_on <= '0'; b_abort <= '1'; b_clear <= '1'; lset <= '0'; fset <= '0'; f_leak <= '1';
+            ssm <= (others => '0'); srs <= (others => '0'); nk <= (others => '0'); have_p <= '0'; phr <= (others => '0'); phi <= (others => '0'); ppr <= (others => '0'); ppi <= (others => '0'); seen <= 0; age <= 0; good <= '0'; lk <= VERIFY; young <= '1'; doubt <= (others => '0'); jset <= '0'; jump <= (others => '0');
+            a_re <= resize(hzr, 42); a_im <= resize(hzi, 42); a_start <= '1'; ok <= '1'; h0 <= bg_hstart; fresh <= '1'; pw1 <= h_pow; st <= FOUND_ANG;
           elsif b_valid = '1' and b_next = '0' and np_over = '0' then st <= BLOCK_1;
           elsif ev_pil = '1' and clr_pil = '0' then clr_pil <= '1'; st <= PIL_1;
-          elsif due = '1' and clr_due = '0' and (b_done = '1' or np_over = '1') then clr_due <= '1'; hstart <= h0 + mlen; h_first <= h0(10 downto 0) + mlen(10 downto 0); h_search <= '0'; h_start <= '1'; st <= HDR_W; end if;
+          elsif due = '1' and clr_due = '0' and bg_run = '0' and bg_chk = '0' and (b_done = '1' or np_over = '1') then clr_due <= '1'; hstart <= h0 + mlen; h_first <= h0(10 downto 0) + mlen(10 downto 0); h_search <= '0'; h_start <= '1'; st <= HDR_W; end if;
         ---------------- a possible header while searching
         when SRCH_W => m_pls <= h_pls; if h_done = '1' then st <= SRCH_1; d_wait <= 0; end if;
         when SRCH_1 => d_wait <= d_wait + 1; if d_wait = 4 then st <= SRCH_2; end if;                    -- until rom_md, lim and h_ok are right
         when SRCH_2 =>
           miss <= 0;
           if h_ok = '1' then
-            f <= f - shift_left(resize((signed('0' & h_step & '0') - 17) * to_signed(1573, 12), 32), 11); ssm <= (others => '0'); srs <= (others => '0'); nk <= (others => '0'); have_p <= '0'; phr <= (others => '0'); phi <= (others => '0'); ppr <= (others => '0'); ppi <= (others => '0'); seen <= 0; age <= 0; good <= '0'; lk <= VERIFY; young <= '1'; doubt <= (others => '0'); b_clear <= '1'; jset <= '0'; jump <= (others => '0'); pend <= '0';
+            ssm <= (others => '0'); srs <= (others => '0'); nk <= (others => '0'); have_p <= '0'; phr <= (others => '0'); phi <= (others => '0'); ppr <= (others => '0'); ppi <= (others => '0'); seen <= 0; age <= 0; good <= '0'; lk <= VERIFY; young <= '1'; doubt <= (others => '0'); b_clear <= '1'; jset <= '0'; jump <= (others => '0'); pend <= '0'; lset <= '0'; fset <= '0'; f_leak <= '1';
             a_re <= resize(hzr, 42); a_im <= resize(hzi, 42); a_start <= '1'; ok <= '1'; h0 <= hstart; fresh <= '1'; pw1 <= h_pow; st <= FOUND_ANG;
           else st <= READY; end if;
         ---------------- the header that ends a frame
@@ -206,7 +246,8 @@ begin
         when HDR_1 => c3r <= h3r(17 downto 3); c3i <= h3i(17 downto 3); c1r <= h1r(17 downto 3); c1i <= h1i(17 downto 3); d_wait <= d_wait + 1; if d_wait = 4 then st <= HDR_2; end if;
         when HDR_2 =>
           ok <= h_ok; frame <= '1'; missed <= not h_ok; jump <= (others => '0');
-          if lk = VERIFY and h_ok = '0' then lk <= SEARCH; st <= READY; else lk <= LOCK; pend <= '0'; a_re <= resize(hzr, 42); a_im <= resize(hzi, 42); a_start <= '1'; st <= HDR_ANG; end if;
+          if lk = VERIFY and h_ok = '0' then lk <= SEARCH; bg_allow <= '0'; st <= READY;
+          else lk <= LOCK; if h_ok = '1' then pend <= '0'; bg_allow <= '0'; else bg_allow <= '1'; end if; a_re <= resize(hzr, 42); a_im <= resize(hzi, 42); a_start <= '1'; st <= HDR_ANG; end if;
           if lk = VERIFY and pw1 > shift_left(resize(h_pow, h_pow'length + 1), 1) then loud <= '1'; phr <= (others => '0'); phi <= (others => '0'); ssm <= (others => '0'); srs <= (others => '0'); nk <= (others => '0'); end if;      -- the first header of a burst came before the level control had settled: all averages begin with the second
         when HDR_ANG => if a_done = '1' then hang <= a_ang; nang <= a_ang; st <= TAIL; end if;
         when TAIL =>                                              -- the last run of data symbols
@@ -215,7 +256,13 @@ begin
           if np = '1' then if np_over = '1' then st <= FREQ_END; else st <= TAIL_1; end if; elsif md.pilots = 0 then st <= FREQ; else st <= KNOWN_1; end if;
         ---------------- a block without pilots: its phase is there; the data from the middle of the block before to the middle of this one
         when BLOCK_1 => b_next <= '1'; nang <= b_ang; line <= '1'; is_hdr <= '0'; intail <= '0'; cnt <= resize(b_half, 11) + 64; dist <= resize(b_half, 17) + 64; lead <= to_signed(1, 8); firstrun <= '0'; pb_a <= blkstart(10 downto 0) + shift_left(resize(b_blk, 11), 7) - 64; pb_pos <= blkstart + shift_left(resize(b_blk, 17), 7) - 64;
-          if b_blk = 0 then cnt <= to_unsigned(64, 11); dist <= to_unsigned(109, 17); lead <= to_signed(91, 8); firstrun <= '1'; pb_a <= blkstart(10 downto 0); pb_pos <= blkstart; end if; if b_flush_on = '1' then intail <= '1'; end if; st <= KNOWN_1;
+          if b_blk = 0 then
+            cnt <= to_unsigned(64, 11); dist <= to_unsigned(109, 17); lead <= to_signed(91, 8); firstrun <= '1'; pb_a <= blkstart(10 downto 0); pb_pos <= blkstart;
+            if lk = LOCK and miss = 1 and bg_allow = '1' then
+              if b_agree > 10000 and bg_acc = '0' then bg_allow <= '0'; bg_acc <= '0'; bg_clr_pre <= '1'; pend <= '0'; else good <= '0'; end if;
+            end if;
+          end if;
+          if b_flush_on = '1' then intail <= '1'; end if; st <= KNOWN_1;
         ---------------- end of a frame without pilots: the last 12 blocks, then from the middle of the last to the next header.  A phase off by more than half a step: the loop has slipped
         when TAIL_1 => er <= signed(hang - unsigned(rsh8(b_phase))); st <= TAIL_2;
         when TAIL_2 => slip <= '0'; if (psk8 = '0' and (er >= 8192 or er <= -8192)) or (psk8 = '1' and (er >= 4096 or er <= -4096)) then slip <= '1'; end if; st <= TAIL_3;
@@ -226,9 +273,15 @@ begin
         when PIL_1 => line <= '1'; c3r <= ps_r(2); c3i <= ps_i(2); c1r <= ps_r(0); c1i <= ps_i(0); lp <= pp; pdp_lat <= pdp; nd_lat <= nd; ok <= '1'; is_hdr <= '0'; pb_a <= pb_addr; pb_pos <= pb_pos_lat; cnt <= to_unsigned(1440, 11);
           lzr <= resize(ps_r(0), 17) + ps_r(1) + ps_r(2); lzi <= resize(ps_i(0), 17) + ps_i(1) + ps_i(2); if pb = 0 then dist <= to_unsigned(1503, 17); lead <= to_signed(91, 8); firstrun <= '1'; else dist <= to_unsigned(1476, 17); lead <= to_signed(37, 8); firstrun <= '0'; end if; st <= PIL_2;
         when PIL_2 => a_re <= resize(lzr, 42); a_im <= resize(lzi, 42); a_start <= '1'; c3r <= lzr(14 downto 0); c3i <= lzi(14 downto 0); c1r <= zlr; c1i <= zli; zlr <= lzr(14 downto 0); zli <= lzi(14 downto 0); st <= PIL_3;
-        when PIL_3 => ppr <= ppr + q1 + q2; ppi <= ppi + q3 - q4; st <= PIL_4;          -- last third against the first
+        when PIL_3 => ppr <= ppr + q1 + q2; ppi <= ppi + q3 - q4; m2 <= unsigned(sr) + unsigned(si); st <= PIL_4;          -- last third against the first
         when PIL_4 => if firstrun = '1' then cpr <= (others => '0'); cpi <= (others => '0'); else cpr <= cpr + q1 + q2; cpi <= cpi + q3 - q4; end if; st <= PIL_ANG;      -- this block against the one before
-        when PIL_ANG => if a_done = '1' then nang <= a_ang; if good = '1' and firstrun = '1' and is_apsk = '1' and (have_p = '0' or pay_pls /= cur_pls) and nd_lat /= 0 then st <= PAY_S1; else st <= KNOWN_1; end if; end if;
+        when PIL_ANG => if a_done = '1' then
+          nang <= a_ang; pil_ok := true;
+          if lk = LOCK and miss = 1 and firstrun = '1' and bg_allow = '1' then
+            if m2 > shift_left(resize(lp, 34), 2) + shift_left(resize(lp, 34), 1) and bg_acc = '0' then bg_allow <= '0'; bg_acc <= '0'; bg_clr_pre <= '1'; pend <= '0'; else good <= '0'; pil_ok := false; end if;
+          end if;
+          if good = '1' and pil_ok and firstrun = '1' and is_apsk = '1' and (have_p = '0' or pay_pls /= cur_pls) and nd_lat /= 0 then st <= PAY_S1; else st <= KNOWN_1; end if;
+        end if;
         ---------------- phase line between two known blocks
         when KNOWN_1 => dl <= nang - lang; st <= KNOWN_2;
         when KNOWN_2 => if line = '1' then d_start <= '1'; st <= KNOWN_3; else st <= KNOWN_4; end if;      -- header missing: the phase goes on turning as before
@@ -337,17 +390,18 @@ begin
         when MISS_2 => if x_done = '1' then hang <= lang + unsigned(x_p(31 downto 16)); x_a <= (others => '0'); x_go <= '1'; st <= BEGIN_0; end if;
         when FREQ_END => young <= '0';
           if age = 0 then good <= '0'; else good <= '1'; end if; h0 <= hstart; x_a <= resize(jump, 48); x_b <= to_unsigned(115, 20); x_go <= '1'; st <= BEGIN_0;
-          if ok = '1' then miss <= 0; else m_pls <= cur_pls; miss <= miss + 1; if np = '1' or md.pilots /= 0 then x_go <= '0'; st <= MISS_1; end if; if miss = 4 then lk <= SEARCH; st <= READY; end if; end if;
+          if ok = '1' then miss <= 0;
+          else m_pls <= cur_pls; miss <= miss + 1; if miss >= 1 then good <= '0'; end if; if np = '1' or md.pilots /= 0 then x_go <= '0'; st <= MISS_1; end if; if miss = 4 then lk <= SEARCH; pend <= '0'; bg_allow <= '0'; lset <= '0'; f_leak <= '1'; st <= READY; end if; end if;
         when FOUND_ANG => if a_done = '1' then hang <= a_ang; x_a <= (others => '0'); x_go <= '1'; st <= BEGIN_0; end if;
         ---------------- a frame begins
         when BEGIN_0 => a0 <= hang + unsigned(x_p(30 downto 15)); if x_done = '1' then st <= BEGIN_1; end if;      -- phase as if the frequency had changed at the header: 115 symbols from its middle to the change
-        when BEGIN_1 => lang <= a0; if jump /= 0 then jset <= '1'; end if; if ok = '1' then ssm <= ssm - shift_right(ssm, 2); srs <= srs - shift_right(srs, 2); nk <= nk - shift_right(nk, 2); end if; cur_pls <= m_pls; is_hdr <= '1';
+        when BEGIN_1 => lang <= a0; if jump /= 0 then jset <= '1'; end if; if lk = LOCK then lset <= '1'; lval <= not ok; end if; if ok = '1' then ssm <= ssm - shift_right(ssm, 2); srs <= srs - shift_right(srs, 2); nk <= nk - shift_right(nk, 2); end if; cur_pls <= m_pls; is_hdr <= '1';
           c3r <= h3r(17 downto 3); c3i <= h3i(17 downto 3); c1r <= h1r(17 downto 3); c1i <= h1i(17 downto 3); lzr <= hzr(18 downto 2); lzi <= hzi(18 downto 2); lp <= h_pow; st <= BEGIN_2;
         when BEGIN_2 => loud <= '0'; st <= BEGIN_3;
         when BEGIN_3 => md <= rom_md; mlen <= to_unsigned(rom_md.len, 17); bps <= to_unsigned(rom_md.bps, 3); if rom_md.bps = 3 then psk8 <= '1'; else psk8 <= '0'; end if; if rom_md.ring < 0 then ring <= (others => '0'); else ring <= to_unsigned(rom_md.ring, 4); end if; if rom_md.code < 0 then cnum <= 0; else cnum <= rom_md.code; end if;
           np <= '0'; if rom_md.code < 0 or (rom_md.bps >= 4 and not APSK) then good <= '0'; elsif rom_md.pilots = 0 then np <= '1'; end if; if fresh = '1' then phr <= phr + q1 + q2; phi <= phi + q3 - q4; end if; fresh <= '0'; if ok = '1' then st <= LEV_1; else st <= SCALE_3; end if;
         ---------------- length and spread of a known block
-        when LEV_1 => sr <= lzr * lzr; si <= lzi * lzi; ax <= unsigned(abs(lzr)); ay <= unsigned(abs(lzi)); st <= LEV_2;
+        when LEV_1 => ax <= unsigned(abs(lzr)); ay <= unsigned(abs(lzi)); st <= LEV_2;
         when LEV_2 => m2 <= unsigned(sr) + unsigned(si); if ax < ay then ax <= ay; ay <= ax; end if; st <= LEV_3;
         when LEV_3 =>
           if is_hdr = '1' then if m2(33 downto 26) /= 0 then mm <= (others => '1'); else mm <= m2(25 downto 9); end if; else if m2(33 downto 23) /= 0 then mm <= (others => '1'); else mm <= m2(22 downto 6); end if; end if;
@@ -357,10 +411,10 @@ begin
         when LEV_6 => if rs < 1 then srs <= srs + 1; else srs <= srs + unsigned(rs(24 downto 0)); end if; if is_hdr = '1' then nk <= nk + 1440; st <= SCALE_1; else nk <= nk + 576; st <= READY; end if;
         when SCALE_1 => d_start <= '1'; st <= SCALE_2;
         when SCALE_2 => if d_done = '1' then if d_num(35 downto 16) /= 0 then kq <= (others => '1'); else kq <= d_num(15 downto 0); end if; if is_apsk = '1' and have_p = '1' and pay_pls = cur_pls then pay_ret <= '0'; st <= SETPAY_1; else st <= SCALE_3; end if; end if;
-        when SCALE_3 => st <= READY; np_over <= '0'; b_start <= np; b_first <= h0 + 90; b_count <= to_unsigned(md.data, 15); b_look <= '0'; if age = 0 then b_look <= '1'; end if; b_fast <= '0'; if (psk8 = '0' and kq >= 320) or (psk8 = '1' and kq >= 1000) then b_fast <= '1'; end if;
+        when SCALE_3 => st <= READY; np_over <= '0'; if lk = VERIFY then fset <= '1'; end if; b_start <= np; b_first <= h0 + 90; b_count <= to_unsigned(md.data, 15); b_look <= '0'; if age = 0 then b_look <= '1'; end if; b_fast <= '0'; if (psk8 = '0' and kq >= 320) or (psk8 = '1' and kq >= 1000) then b_fast <= '1'; end if;
         when others => st <= READY;
       end case;
-      if rst = '1' then st <= READY; fresh <= '0'; loud <= '0'; pw1 <= (others => '0'); lk <= SEARCH; f <= (others => '0'); good <= '0'; miss <= 0; seen <= 0; age <= 0; doubt <= (others => '0'); young <= '0'; jset <= '0'; np <= '0'; np_over <= '0'; b_flush_on <= '0'; tstart <= '0'; jump <= (others => '0'); kq <= (others => '0'); kq_pay <= (others => '0'); amp <= (others => '0'); nk <= (others => '0'); p_pay <= (others => '0'); have_p <= '0'; pay_pls <= (others => '0'); pay_ret <= '0'; bps <= to_unsigned(2, 3); ring <= (others => '0'); cur_pls <= (others => '0'); pend <= '0'; pend_hstart <= (others => '0'); pend_mag <= (others => '0'); pend_set <= '0'; h_from_q <= '0'; end if;
+      if rst = '1' then st <= READY; fresh <= '0'; loud <= '0'; pw1 <= (others => '0'); lk <= SEARCH; f <= (others => '0'); good <= '0'; miss <= 0; seen <= 0; age <= 0; doubt <= (others => '0'); young <= '0'; jset <= '0'; np <= '0'; np_over <= '0'; b_flush_on <= '0'; tstart <= '0'; jump <= (others => '0'); kq <= (others => '0'); kq_pay <= (others => '0'); amp <= (others => '0'); nk <= (others => '0'); p_pay <= (others => '0'); have_p <= '0'; pay_pls <= (others => '0'); pay_ret <= '0'; bps <= to_unsigned(2, 3); ring <= (others => '0'); cur_pls <= (others => '0'); pend <= '0'; pend_hstart <= (others => '0'); pend_mag <= (others => '0'); pend_set <= '0'; h_from_q <= '0'; bg_allow <= '0'; bg_run <= '0'; bg_chk <= '0'; bg_acc <= '0'; bg_clr_pre <= '0'; bg_jump <= '0'; bg_wait <= 0; bg_hstart <= (others => '0'); f_leak <= '1'; lset <= '0'; lval <= '0'; fset <= '0'; f_late <= '0'; end if;
     end if;
   end process;
 end architecture;

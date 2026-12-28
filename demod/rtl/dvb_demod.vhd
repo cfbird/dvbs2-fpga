@@ -10,9 +10,9 @@ entity dvb_demod is
     lost, locked, frame, missed : out std_logic; pls : out std_logic_vector(7 downto 0); fcw : out signed(31 downto 0); rate : out signed(24 downto 0); like : out unsigned(35 downto 0); power : out unsigned(23 downto 0); scale : out unsigned(15 downto 0));
 end entity;
 architecture rtl of dvb_demod is
-  signal f : signed(31 downto 0); signal yv : std_logic; signal yr, yi : signed(11 downto 0);
+  signal f : signed(31 downto 0); signal yv, f_leak : std_logic := '0'; signal yr, yi : signed(11 downto 0);
 begin
   fcw <= f;
-  front : entity work.dvb_front generic map (LANES) port map (clk, rst, f, s_valid, s_ready, s_re, s_im, yv, yr, yi, rate);
-  symbols : entity work.dvb_symbols port map (clk, rst, yv, yr, yi, f, m_valid, m_ready, m_llr, m_first, m_last, m_code, m_bps, lost, locked, frame, missed, open, pls, like, power, scale);
+  front : entity work.dvb_front generic map (LANES) port map (clk, rst, f, s_valid, s_ready, s_re, s_im, yv, yr, yi, rate, f_leak);
+  symbols : entity work.dvb_symbols port map (clk, rst, yv, yr, yi, f, m_valid, m_ready, m_llr, m_first, m_last, m_code, m_bps, lost, locked, frame, missed, open, pls, like, power, scale, f_leak);
 end architecture;

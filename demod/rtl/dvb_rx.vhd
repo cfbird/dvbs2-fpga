@@ -30,13 +30,13 @@ entity dvb_rx is
     scale     : out unsigned(15 downto 0));                       -- grows with the signal-to-noise ratio
 end entity;
 architecture rtl of dvb_rx is
-  signal f : signed(31 downto 0); signal yv, dv, dr, df, dp, fvi, fri, fv, fr, fp, hurry, l, brst : std_logic := '0'; signal hold : unsigned(5 downto 0) := (others => '0'); signal yr, yi : signed(11 downto 0); signal dq, fq : signed(5 downto 0); signal dc, fc : unsigned(5 downto 0); signal db : unsigned(2 downto 0);
+  signal f : signed(31 downto 0); signal yv, dv, dr, df, dp, fvi, fri, fv, fr, fp, hurry, l, brst, f_leak : std_logic := '0'; signal hold : unsigned(5 downto 0) := (others => '0'); signal yr, yi : signed(11 downto 0); signal dq, fq : signed(5 downto 0); signal dc, fc : unsigned(5 downto 0); signal db : unsigned(2 downto 0);
 begin
   fcw <= f; lost <= l;
   dp <= '1' when db = 3 else '0'; fvi <= dv; dr <= fri;      -- the decoder has no 16APSK and 32APSK: those frames are followed, nothing comes out of them
   process (clk) begin if rising_edge(clk) then if rst = '1' or l = '1' then hold <= (others => '1'); brst <= '1'; elsif hold /= 0 then hold <= hold - 1; else brst <= '0'; end if; end if; end process;      -- long enough for every pipeline to run empty
-  front : entity work.dvb_front generic map (LANES) port map (clk, rst, f, s_valid, s_ready, s_re, s_im, yv, yr, yi, rate);
-  symbols : entity work.dvb_symbols generic map (APSK => false) port map (clk, rst, yv, yr, yi, f, dv, dr, dq, df, open, dc, db, l, locked, frame, missed, open, pls, like, power, scale);
+  front : entity work.dvb_front generic map (LANES) port map (clk, rst, f, s_valid, s_ready, s_re, s_im, yv, yr, yi, rate, f_leak);
+  symbols : entity work.dvb_symbols generic map (APSK => false) port map (clk, rst, yv, yr, yi, f, dv, dr, dq, df, open, dc, db, l, locked, frame, missed, open, pls, like, power, scale, f_leak);
   fifo : entity work.dvb_fifo generic map (FIFO_AB) port map (clk, brst, fvi, fri, dq, df, dc, dp, fv, fr, fq, fc, fp, hurry);
   fec : entity work.fec_dec generic map (P) port map (clk, brst, fc, max_iter, fv, fr, fq, m_valid, m_ready, m_last, m_data, m_ok, m_hdr_ok, m_fixed, m_iter, m_code, fp, hurry);
 end architecture;

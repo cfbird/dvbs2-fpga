@@ -14,7 +14,8 @@ entity dvb_front is
     s_re, s_im : in signed(15 downto 0);
     m_valid   : out std_logic;                                    -- one clock per symbol, no waiting
     m_re, m_im : out signed(11 downto 0);                         -- mean of |symbol|^2 (with noise): 2**18
-    rate      : out signed(24 downto 0));                         -- timing integrator, 2**36 = one sample per sample
+    rate      : out signed(24 downto 0);                          -- timing integrator, 2**36 = one sample per sample
+    leak      : in  std_logic := '0');                            -- gently pull timing integrator toward 0 when not locked
 end entity;
 architecture rtl of dvb_front is
   constant STEPS : positive := TAPS / LANES;
@@ -135,7 +136,8 @@ begin
       v_u <= '0';
       if v_ec = '1' then
         corr <= shift_right(ec, 2); corr_wait <= '0';
-        i := resize(tint, 28) - ec; if i > 2 ** 24 then i := to_signed(2 ** 24, 28); elsif i < -2 ** 24 then i := to_signed(-2 ** 24, 28); end if; tint <= i(25 downto 0);
+        i := resize(tint, 28) - ec; if leak = '1' then i := i - shift_right(resize(tint, 28), 10); end if;
+        if i > 2 ** 24 then i := to_signed(2 ** 24, 28); elsif i < -2 ** 24 then i := to_signed(-2 ** 24, 28); end if; tint <= i(25 downto 0);
         upd <= g * er; v_u <= '1';
       end if;
       if v_u = '1' then

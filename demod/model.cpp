@@ -41,7 +41,7 @@ struct Front {
     uint32_t ph = 0; i32 fcw = 0;                              // NCO, 2^32 = one turn per sample
     C dl[25] = {}; i64 nxt = 0, tint = 0; bool mid = true;     // resampler: time to the next output in 2^-24 samples; timing integrator
     i64 gacc = 1 << 27; C ym{0, 0}, yk1{0, 0}; i64 corr1 = 0;
-    int k1 = 2, k2 = 12; i64 lasterr = 0;
+    int k1 = 2, k2 = 12; i64 lasterr = 0; bool leak = false;
     i32 nextf = 0; int wait = -1;                              // a frequency on its way: samples until it is used
     template <class F> void sample(C x, F out) {
         if (wait >= 0 && wait-- == 0) fcw = nextf;
@@ -53,7 +53,7 @@ struct Front {
             nxt += (1 << 24) + (tint >> k2) - corr1; corr1 = 0;                         // the correction from the symbol before takes effect here
             if (mid) ym = y;
             else {
-                i64 e = (y.re - yk1.re) * ym.re + (y.im - yk1.im) * ym.im; e = clampi(e, (1 << 20) - 1); corr1 = e >> k1; tint = std::max<i64>(-(1 << 24), std::min<i64>(1 << 24, tint - e)); yk1 = y; lasterr = e;
+                i64 e = (y.re - yk1.re) * ym.re + (y.im - yk1.im) * ym.im; e = clampi(e, (1 << 20) - 1); corr1 = e >> k1; i64 tn = tint - e - (leak ? (tint >> 10) : 0); tint = std::max<i64>(-(1 << 24), std::min<i64>(1 << 24, tn)); yk1 = y; lasterr = e;
                 i64 pw = y.re * y.re + y.im * y.im, er = (1 << 18) - std::min<i64>(pw, 1 << 20); gacc += (g * (er >> 4)) >> 12; gacc = std::max<i64>(1 << 17, std::min<i64>((1 << 29) - 1, gacc));
                 out(y);
             }
@@ -166,8 +166,8 @@ struct Tracker {
     // APSK payload amplitude & scale: pd (32u), nd (15u), p_pay (22u Q4), amp (11u), kq_pay (16u), E_ring[3] (20u)
     i64 pd = 0, nd = 0, p_pay = 0, amp = 0, kq_pay = 0, E_ring[3] = { 0, 0, 0 }; bool haveP = false; int pay_pls = -1;
     int fineage = 0; bool good = false, loud = false; i64 pw1 = 0; const int ND = 64, JD = ND + (int)par("jd", 51);     // a new frequency is used from symbol ND after a header on: that is JD symbols after the middle of the header, with the delay of the front end
-    int TU = (int)par("tu", 57), TC = (int)par("tc", 434), TL = (int)par("tl", 260), DEAF = (int)par("deaf", 0), LATE = (int)par("late", 0), LAG = (int)par("lag", 0), SHOW = (int)par("show", 0);      // deaf: symbols after a possible header in which the header decoder is busy (5361 clocks); late: samples more that still get the old frequency; lag: the same for the corrections in every frame, 1 at 42 clocks per symbol, 0 at 84; show=1: the numbers of every header, as the chip reports them
-    bool h_busy = false, pend = false, v_busy = false; i64 h_done_n = 0, h_hstart = 0, pend_hstart = 0, pend_mag = 0, v_done_n = 0; Hdr h_res{};
+    int TU = (int)par("tu", 57), TC = (int)par("tc", 434), TL = (int)par("tl", 260), TJ = (int)par("tj", 608), DEAF = (int)par("deaf", 0), LATE = (int)par("late", 0), LAG = (int)par("lag", 0), SHOW = (int)par("show", 0);      // deaf: symbols after a possible header in which the header decoder is busy (5361 clocks); late: samples more that still get the old frequency; lag: the same for the corrections in every frame, 1 at 42 clocks per symbol, 0 at 84; show=1: the numbers of every header, as the chip reports them
+    bool h_busy = false, pend = false, v_busy = false, bg_allow = false, f_leak = true, lset = false, lval = false, fset = false; i64 h_done_n = 0, h_hstart = 0, pend_hstart = 0, pend_mag = 0, v_done_n = 0, f_due = 0, f_df = 0; int leak_opt = -1; Hdr h_res{};
     i32 fw = 0; bool openloop = false;
     i64 jump = 0; bool fresh = false;                                                // last change; no phase to go by at the beginning of this frame
     void nco(i64 df32, bool now = false) { jump = df32; fw = (i32)(fw - df32); if (now && !openloop) { fe->nextf = fw; fe->wait = LATE; if (!LATE) fe->fcw = fw; } }        // df32: 2^32 = one turn per SAMPLE
@@ -221,7 +221,7 @@ struct Tracker {
         if (fineage == 0) np_search(v, k, M);
         if ((k & (NB - 1)) == NB - 1 || end) {
             C u = rot(V, -M * rsh(phc, 8)); agree += u.re; i64 step = clampi(u.im * 24, (1 << 22) / M - 1); df = clampi(df + rsh(step, 6), 39999); phc += step + df; phf[blk & 15] = phc; dph[blk & 15] = step; V = { 0, 0 }; blk++;
-            if (blk > NK) np_emit(blk - 1 - NK, 0);
+            if (blk > NK) { if (st == LOCKED && miss == 1 && bg_allow && blk == NK + 1) { if (agree > 10000) { bg_allow = false; h_busy = false; pend = false; } else good = false; } np_emit(blk - 1 - NK, 0); }
         }
     }
     void np_emit(int b, i64 corr) {
@@ -285,6 +285,7 @@ struct Tracker {
     }
     void begin(const Hdr& h, i64 start, bool ok = true) {
         md = MODES[h.pls]; h0 = start; good = good && md.code >= 0; g.reset(); gr.reset(); i64 a0 = (h.ang + ((jump * JD) >> 15)) & 0xFFFF; lastang = a0; lastpos2 = 89;      // the frequency changes JD symbols after the middle of the header: phase as if it had been so already then
+        if (st == LOCKED) { lset = true; lval = !ok; }
         if (ok) { SM -= SM >> 2; RS -= RS >> 2; nk -= nk >> 2; level({ h.z.re >> 2, h.z.im >> 2 }, h.pw, true); setk(); if (md.bps >= 4 && haveP && pay_pls == md.pls) setpay(); if (SHOW) printf("header: power %ld likeness %ld frequency %06x scale %ld\n", (long)h.pw, (long)(h.m2 >> 12), (unsigned)(fw >> 8) & 0xFFFFFF, (long)(md.bps >= 4 ? kq_pay : kq)); } ps[0] = ps[1] = ps[2] = { 0, 0 }; pp = 0; pd = 0; nd = 0;
         pos = 90; if (!md.pilots) np_begin(a0); }
     void thirds(const Hdr& h) { i64 a = h.s1.re >> 3, b = h.s1.im >> 3, c = h.s3.re >> 3, d = h.s3.im >> 3; ph13.re += c * a + d * b; ph13.im += d * a - c * b; }
@@ -298,6 +299,7 @@ struct Tracker {
             if (j == 35) {
                 C z = { ps[0].re + ps[1].re + ps[2].re, ps[0].im + ps[1].im + ps[2].im }; pp13.re += ps[2].re * ps[0].re + ps[2].im * ps[0].im; pp13.im += ps[2].im * ps[0].re - ps[2].re * ps[0].im;
                 int b = k / 1476; if (b) { cp.re += z.re * zl.re + z.im * zl.im; cp.im += z.im * zl.re - z.re * zl.im; } else cp = { 0, 0 }; zl = z;
+                if (st == LOCKED && miss == 1 && b == 0 && bg_allow) { if (z.re * z.re + z.im * z.im > pp * 6) { bg_allow = false; h_busy = false; pend = false; } else good = false; }
                 if (good && b == 0 && md.bps >= 4 && (!haveP || pay_pls != md.pls) && nd > 0) { p_pay = (pd << 4) / nd; haveP = true; pay_pls = md.pls; setpay(); }
                 known(angle(z), 2 * p - 35, h0 + 90 + b * 1476, 1440); for (int i = 0; i < 36; i++) gr.next();
                 level(z, pp, false); ps[0] = ps[1] = ps[2] = { 0, 0 }; pp = 0;
@@ -310,14 +312,19 @@ struct Tracker {
         h_res = header(w, true); h_hstart = hs; h_done_n = n + DEAF; h_busy = true;
     }
     void accept_search() {
-        Hdr& h = h_res; accepted++; i64 f20 = (2 * (h.bin - 9) + 1) * BINSTEP / 2; nco(f20 << 11, true);
+        Hdr& h = h_res; accepted++; i64 f20 = (2 * (h.bin - 9) + 1) * BINSTEP / 2;
+        f_df = f20 << 11; f_due = h_hstart + ((!MODES[h.pls].pilots && MODES[h.pls].code >= 0) ? 480 : 1400);
+        if (n >= f_due) { fset = false; fw = (i32)(fw - f_df); if (!openloop) { fe->nextf = fw; fe->wait = LAG; if (!LAG) fe->fcw = fw; } }
+        else fset = true;
         SM = RS = nk = 0; haveP = false; pay_pls = -1; ph13 = pp13 = { 0, 0 }; seen = 0; fineage = 0; good = false; np_clear(); doubt = 0; thirds(h); jump = 0; pw1 = h.pw;
-        begin(h, h_hstart); fresh = true; st = VERIFY; miss = 0; pend = false; v_busy = false;
+        st = VERIFY; lset = false; f_leak = true; if (leak_opt < 0 && !openloop) fe->leak = true;
+        begin(h, h_hstart); fresh = true; miss = 0; pend = false; v_busy = false; bg_allow = false;
         for (i64 idx = h_hstart + 90; idx < n; idx++) frame_symbol(ring[idx & 2047]);
     }
     void symbol(C y12) {
         C r = { clampi(rsh(y12.re, 3), 255), clampi(rsh(y12.im, 3), 255) }; ring[n & 2047] = r; sy.symbol(r); n++; if (fy) { bool o = sy.over(TU); fprintf(fy, "%ld %ld %ld %ld %d\n", (long)r.re, (long)r.im, (long)sy.mag, (long)sy.ps, o); }
         bool trig = n > 90 && sy.over(TU);
+        if (fset && n >= f_due) { fset = false; fw = (i32)(fw - f_df); if (!openloop) { fe->nextf = fw; fe->wait = LAG; if (!LAG) fe->fcw = fw; } }
         if (st == SEARCH) {
             if (h_busy && n > h_done_n) {
                 h_busy = false;
@@ -343,17 +350,39 @@ struct Tracker {
             } else if (trig && (!pend || sy.mag > pend_mag)) { pend = true; pend_hstart = n - 90; pend_mag = sy.mag; }
             return;
         }
+        if (n - h0 == 90 + ND) {
+            if (lset) { f_leak = lval; lset = false; if (leak_opt < 0 && !openloop) fe->leak = f_leak; }
+            if (!openloop && fe->wait < 0) { fe->nextf = fw; fe->wait = LAG; if (!LAG) fe->fcw = fw; }
+        }
+        if (st == LOCKED && bg_allow) {
+            i64 since = n - h0; bool in_win = since >= 154 && since <= md.len - 300;
+            if (h_busy && n > h_done_n) {
+                h_busy = false;
+                if (h_res.m2 > h_res.pw * TJ && MODES[h_res.pls].len) { out.clear(); accept_search(); return; }
+            }
+            if (!h_busy && in_win) {
+                bool use_p = pend && (n - pend_hstart < 1024) && (!trig || sy.mag <= pend_mag);
+                if (use_p) { i64 hs = pend_hstart; pend = trig; if (trig) { pend_hstart = n - 90; pend_mag = sy.mag; } start_search(hs); }
+                else if (trig) { pend = false; start_search(n - 90); }
+                if (h_busy && DEAF == 0) {
+                    h_busy = false;
+                    if (h_res.m2 > h_res.pw * TJ && MODES[h_res.pls].len) { out.clear(); accept_search(); return; }
+                }
+            } else if (trig && since < md.len + 90 && (!pend || sy.mag > pend_mag)) { pend = true; pend_hstart = n - 90; pend_mag = sy.mag; }
+        }
         if (st == VERIFY && n - h0 >= md.len && trig && (!pend || sy.mag > pend_mag)) { pend = true; pend_hstart = n - 90; pend_mag = sy.mag; }
-        if (n - h0 == 90 + ND && !openloop && fe->wait < 0) { fe->nextf = fw; fe->wait = LAG; if (!LAG) fe->fcw = fw; }
         if (n - 1 - h0 < md.len) { frame_symbol(r); return; }
         if (n - h0 == md.len + 90) {                                // the next header should be complete now
+            h_busy = false;
             C w[90]; for (int k = 0; k < 90; k++) w[k] = ring[(n - 90 + k) & 2047]; Hdr h = header(w, false); bool ok = h.m2 > h.pw * TL && MODES[h.pls].len;
             if (fd) fprintf(stderr, "header at %ld: pls %d metric %.1f\n", (long)(n - 90), h.pls, 20. * h.m2 / (h.pw * 434.));
             if (st == VERIFY) { if (ok) { st = LOCKED; locks++; pend = false; loud = pw1 > 2 * h.pw && !par("noloud", 0); if (loud) { SM = RS = nk = 0; ph13 = { 0, 0 }; } }      // the first header of a burst came before the level control had settled: all averages begin with the second
                  else { int dv = (DEAF * 409) / 5361; if (dv > 0) { v_busy = true; v_done_n = n + dv; } else { st = SEARCH; h_busy = false; } return; } }
             endframe(h, ok);
-            if (ok) miss = 0; else { h.pls = md.pls; h.ang = onward; if (++miss >= 5) { st = SEARCH; h_busy = false; pend = false; return; } }
+            if (ok) { miss = 0; pend = false; bg_allow = false; }
+            else { h.pls = md.pls; h.ang = onward; if (++miss >= 5) { st = SEARCH; h_busy = false; pend = false; bg_allow = false; lset = false; f_leak = true; if (leak_opt < 0 && !openloop) fe->leak = true; return; } bg_allow = true; }
             begin(h, n - 90, ok); loud = false;
+            if (st == LOCKED && miss >= 2) good = false;
         }
     }
 };
@@ -365,6 +394,7 @@ int main(int ac, char** av) {
     FILE* fs = par("dump", 0) ? fopen((o + ".symbols").c_str(), "w") : nullptr; int16_t b[2 * 4096]; size_t k; fe.fcw = t.fw = (i32)par("fcw", 0);
     if (par("open", 0)) {                                         // IN has symbols, not samples; nothing is fed back
         t.openloop = true; t.fw = 0; while (fread(b, 4, 1, f) == 1) t.symbol({ b[0], b[1] }); t.rest(); printf("%ld triggers, %ld accepted, %ld locked, %ld frames, frequency word %d, %s\n", (long)t.triggers, (long)t.accepted, (long)t.locks, (long)t.frames, t.fw, t.st == 2 ? "locked" : "searching"); return 0; } i64 ns = 0, e2 = 0;
+    t.leak_opt = (int)par("leak", -1); fe.leak = t.leak_opt >= 0 ? (t.leak_opt != 0) : t.f_leak;
     while ((k = fread(b, 4, 4096, f))) for (size_t i = 0; i < k; i++) { fe.sample({ b[2 * i], b[2 * i + 1] }, [&](C y) { if (fs) fprintf(fs, "%ld %ld\n", (long)y.re, (long)y.im); ns++; e2 += llabs(fe.lasterr); t.symbol(y); }); }
     t.rest(); printf("%ld symbols, %ld triggers, %ld headers accepted, %ld times locked, %ld frames out, now %s, frequency %.6f per symbol, rate %+.1f ppm\n", (long)ns, (long)t.triggers, (long)t.accepted, (long)t.locks, (long)t.frames, t.st == 2 ? "locked" : "searching", -2. * fe.fcw / 4294967296., -(fe.tint / 4096.) / 16.777216);
 }
