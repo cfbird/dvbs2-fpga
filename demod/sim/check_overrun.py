@@ -22,4 +22,4 @@ for pls, F, e in ((19, 14, 12.), (67, 20, 18.), (143, 8, 18.), (18, 14, 12.), (6
                     b = (q[start:int(v[1]) + 1] < 0).astype(np.uint8); start = None; hit = [i for i, s in enumerate(sent) if len(b) == len(s) and np.mean(b != s) < .02]; wrong += not hit; whole += hit[:1]
             n = int(re.search(r"overruns (\d+)", r.stdout)[1]); ok = not wrong and whole == sorted(set(whole)) and F - 1 in whole; bad += not ok
             print(f"PLS {pls}, output blocked for {block} clocks: overruns {n}, frames {whole}, cut off {cut}, wrong {wrong}: {'good' if ok else 'BAD'}", flush=True)
-print(bad, "bad runs")
+print(bad, "bad runs"); sys.exit(bad != 0)

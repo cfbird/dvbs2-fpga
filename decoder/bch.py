@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: CERN-OHL-W-2.0
 """BCH outer code of DVB-S2/S2X (t = 8, 10 or 12): encoder, exact model of the decoder, and the numbers the VHDL needs."""
-import numpy as np
+import sys; import numpy as np
 POLY = {16: 0x1002D, 14: 0x402B}                           # field of the normal / short frames: first minimal polynomial of table 6a / 6b
 K = {("normal", r): k for r, k in {"1_4": 16008, "1_3": 21408, "2_5": 25728, "1_2": 32208, "3_5": 38688, "2_3": 43040, "3_4": 48408, "4_5": 51648, "5_6": 53840, "8_9": 57472, "9_10": 58192, "13_45": 18528, "9_20": 28968, "11_20": 35448, "23_36": 41208, "25_36": 44808, "13_18": 46608}.items()}
 K.update({("short", r): k for r, k in {"1_4": 3072, "1_3": 5232, "2_5": 6312, "1_2": 7032, "3_5": 9552, "2_3": 10632, "3_4": 11712, "4_5": 12432, "5_6": 13152, "8_9": 14232, "11_45": 3792, "4_15": 4152, "14_45": 4872, "7_15": 7392, "8_15": 8472, "26_45": 9192, "32_45": 11352}.items()})
@@ -71,4 +71,4 @@ if __name__ == "__main__":                                 # against gr-dtv, the
         y = np.array(b.data(), np.uint8); n = len(y) // (len(np.array(a.data())) // k); c = Bch(fr, r, n); x = y[:n]; raw = np.packbits(np.array(h.data(), np.uint8)[:k]); ok = (c.encode(np.array(a.data(), np.uint8)[:k]) == x).all() and (np.packbits(x[:k]) ^ prbs(k // 8) == raw).all() and crc8(raw[:9]) == raw[9]; res = []
         for e in (0, 1, 2, c.t - 1, c.t, c.t + 1, 40): z = x.copy(); z[g.choice(n, e, replace=False)] ^= 1; o, good, cnt = c.decode(z); res.append(good and (o == x).all() and cnt == e if e <= c.t else not good)
         bad += not (ok and all(res)); print(f"{fr} {r}: n {n} k {k} t {c.t}: {'code word, scrambling and header as gr-dtv' if ok else 'DIFFERENT from gr-dtv'}; 0, 1, 2, t-1, t errors corrected, t+1 and 40 refused: {res}")
-    print(bad, "codes with a fault")
+    print(bad, "codes with a fault"); sys.exit(bad != 0)

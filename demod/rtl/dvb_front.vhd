@@ -26,7 +26,9 @@ architecture rtl of dvb_front is
   type coef_t is array (0 to LANES - 1) of signed(11 downto 0); signal h : coef_t;
   type samp_t is array (0 to LANES - 1) of signed(16 downto 0); signal xr, xi : samp_t;
   type prod_t is array (0 to LANES - 1) of signed(28 downto 0); signal pr, pi : prod_t;
-  signal ar, ai : signed(33 downto 0); signal rr, ri : signed(17 downto 0);
+  -- ar and ai must stay out of the multiplier blocks: ISE 14.7 puts them there without the start value 1024, and every output of the filter then begins with a rest of the one before
+  attribute use_dsp48 : string; signal ar, ai : signed(33 downto 0); attribute use_dsp48 of ar : signal is "no"; attribute use_dsp48 of ai : signal is "no";
+  signal rr, ri : signed(17 downto 0);
   signal gacc : unsigned(28 downto 0); signal g : signed(17 downto 0); signal gr, gi : signed(35 downto 0);
   signal yr, yi, ymr, ymi, y1r, y1i : signed(11 downto 0); signal e1, e2, dp : signed(24 downto 0); signal dfr, dfi : signed(12 downto 0); signal p1, p2 : signed(23 downto 0);
   signal er : signed(17 downto 0); signal upd : signed(35 downto 0);
@@ -67,7 +69,7 @@ begin
   end process;
 
   -------------------------------- order of work, level, timing
-  g <= signed('0' & std_logic_vector(gacc(28 downto 12))); rate <= resize(tint, 25);
+  g <= signed('0' & std_logic_vector(gacc(28 downto 12))); rate <= to_signed(2 ** 24 - 1, 25) when tint = 2 ** 24 else resize(tint, 25);
   process (clk) variable t : signed(35 downto 0); variable e : signed(25 downto 0); variable q : signed(24 downto 0); variable a : signed(30 downto 0); variable i : signed(27 downto 0); begin
     if rising_edge(clk) then
       m_valid <= '0';

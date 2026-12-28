@@ -1,3 +1,5 @@
+Notice (CERN-OHL-W-2.0, 3.3 b): modified by cfbird, 2026-12-27. Changes ORI's dvb_fpga: adds the S2X modes with QPSK and 8PSK.
+
 diff --git a/misc/ldpc/ldpc_table_FECFRAME_NORMAL_C11_20.csv b/misc/ldpc/ldpc_table_FECFRAME_NORMAL_C11_20.csv
 new file mode 100644
 index 0000000..148ff99

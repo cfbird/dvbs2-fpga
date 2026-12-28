@@ -9,7 +9,7 @@ use work.dvb_demod_pkg.all; use work.dvb_types.all;
 entity dvb_track is
   port (
     clk, rst  : in  std_logic;
-    s_valid   : in  std_logic;                                    -- at least 12 clocks per symbol
+    s_valid   : in  std_logic;                                    -- at least 37 clocks per symbol (12 if all frames have pilots).  While searching, one possible header takes 5361 clocks; others that come meanwhile are not looked at
     s_re, s_im : in signed(11 downto 0);
     fcw       : out signed(31 downto 0);
     j_valid   : out std_logic;                                    -- one clock

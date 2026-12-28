@@ -1,3 +1,5 @@
+Notice (CERN-OHL-W-2.0, 3.3 b): modified by cfbird, 2026-12-27. Changes ORI's dvb_fpga as in its pull request 25: the dummy frame generator keeps its place when its output is paused.
+
 diff --git a/rtl/dummy_frame_generator.vhd b/rtl/dummy_frame_generator.vhd
 index 52f122b..6e8588f 100644
 --- a/rtl/dummy_frame_generator.vhd

@@ -18,5 +18,5 @@ int main(int ac, char** a) {
         if (t.p_out__stb.get<bool>()) { uint32_t q = t.p_out__iq.get<uint32_t>(); if (raw) passed++; else { w.word(q); words++; } }
         t.p_clk.set(true); t.step(); clk++;
     }
-    printf("%ld samples, %ld passed through before, %ld words; first reading %06x, carrier %.6f per symbol, scale %u, headers %u, missed %u, too slow %u, samples lost %u; %ld frames, %ld cut off; packets good %ld, bad %ld; register %016llx\n", n, passed, words, w.reading[0], -(double)((int32_t)(w.reading[1] << 8) >> 8) / 8388608, w.reading[5], w.reading[6], w.reading[7], w.reading[8], w.reading[9], w.frames, w.cut, tr.good, tr.bad, (unsigned long long)t.p_rdata.get<uint64_t>());
+    tr.gap(); printf("%ld samples, %ld passed through before, %ld words; first reading %06x, carrier %.6f per symbol, scale %u, headers %u, missed %u, too slow %u, samples lost %u; %ld frames, %ld cut off; packets good %ld, bad %ld; register %016llx\n", n, passed, words, w.reading[0], -(double)((int32_t)(w.reading[1] << 8) >> 8) / 8388608, w.reading[5], w.reading[6], w.reading[7], w.reading[8], w.reading[9], w.frames, w.cut, tr.good, tr.bad, (unsigned long long)t.p_rdata.get<uint64_t>());
 }

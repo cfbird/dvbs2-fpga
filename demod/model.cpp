@@ -42,7 +42,9 @@ struct Front {
     C dl[25] = {}; i64 nxt = 0, tint = 0; bool mid = true;     // resampler: time to the next output in 2^-24 samples; timing integrator
     i64 gacc = 1 << 27; C ym{0, 0}, yk1{0, 0}; i64 corr1 = 0;
     int k1 = 2, k2 = 12; i64 lasterr = 0;
+    i32 nextf = 0; int wait = -1;                              // a frequency on its way: samples until it is used
     template <class F> void sample(C x, F out) {
+        if (wait >= 0 && wait-- == 0) fcw = nextf;
         C r = rot(x, ph >> 16); ph += (uint32_t)fcw; for (int i = 24; i; i--) dl[i] = dl[i - 1]; dl[0] = r;
         nxt -= 1 << 24;
         while (nxt < 0) {
@@ -134,10 +136,10 @@ struct Tracker {
     C ps[3]; i64 pp = 0; C ph13{0, 0}, pp13{0, 0}; int seen = 0;                    // products of thirds: header, pilots
     i64 lastang = 0, lastang0 = 0, lastpos2 = 0, slope = 0; C cp{0, 0}, zl{0, 0};  i64 SM = 0, RS = 0; i64 segstart = 0; Gold gr; i64 kq = 0; bool haveK = false; std::vector<int8_t> out;
     int fineage = 0; bool good = false; const int ND = 64, JD = ND + (int)par("jd", 51);     // a new frequency is used from symbol ND after a header on: that is JD symbols after the middle of the header, with the delay of the front end
-    int TU = (int)par("tu", 57), TC = (int)par("tc", 434), TL = (int)par("tl", 260);
+    int TU = (int)par("tu", 57), TC = (int)par("tc", 434), TL = (int)par("tl", 260), DEAF = (int)par("deaf", 0), LATE = (int)par("late", 0), LAG = (int)par("lag", 0), SHOW = (int)par("show", 0); i64 deaf = -1;      // deaf: symbols after a possible header in which the VHDL sees no other, because it is still looking at the first: 5361 clocks; late: samples that still get the old frequency for the same reason; lag: the same for the corrections in every frame, 1 at 42 clocks per symbol, 0 at 84; show=1: the numbers of every header, as the chip reports them
     i32 fw = 0; bool openloop = false;
     i64 jump = 0; bool fresh = false;                                                // last change; no phase to go by at the beginning of this frame
-    void nco(i64 df32, bool now = false) { jump = df32; fw = (i32)(fw - df32); if (now && !openloop) fe->fcw = fw; }        // df32: 2^32 = one turn per SAMPLE
+    void nco(i64 df32, bool now = false) { jump = df32; fw = (i32)(fw - df32); if (now && !openloop) { fe->nextf = fw; fe->wait = LATE; if (!LATE) fe->fcw = fw; } }        // df32: 2^32 = one turn per SAMPLE
     void level(C z, i64 p, bool hdr) {                                              // amplitude and noise from a known block: z = sum of its symbols (header: times 1.16443), p = sum |r|^2
         i64 m2 = z.re * z.re + z.im * z.im, rs = p - (hdr ? (std::min<i64>(m2 >> 9, 131071) * 34371) >> 13 : (std::min<i64>(m2 >> 6, 131071) * 116508) >> 16); if (rs < 1) rs = 1;     // 2^22 / (90 * 1.16443^2), 2^22 / 36
         i64 a = llabs(z.re), b = llabs(z.im), x = std::max(a, b), y = std::min(a, b), m = std::max(x, ((7 * x) >> 3) + (y >> 1)); SM += hdr ? (m * 879) >> 10 : m; RS += rs; }
@@ -236,19 +238,19 @@ struct Tracker {
     }
     void begin(const Hdr& h, i64 start, bool ok = true) {
         md = MODES[h.pls]; h0 = start; good = good && md.code >= 0; g.reset(); gr.reset(); i64 a0 = (h.ang + ((jump * JD) >> 15)) & 0xFFFF; lastang = a0; lastpos2 = 89;      // the frequency changes JD symbols after the middle of the header: phase as if it had been so already then
-        if (ok) { SM -= SM >> 2; RS -= RS >> 2; level({ h.z.re >> 2, h.z.im >> 2 }, h.pw, true); setk(); } ps[0] = ps[1] = ps[2] = { 0, 0 }; pp = 0;
+        if (ok) { SM -= SM >> 2; RS -= RS >> 2; level({ h.z.re >> 2, h.z.im >> 2 }, h.pw, true); setk(); if (SHOW) printf("header: power %ld likeness %ld frequency %06x scale %ld\n", (long)h.pw, (long)(h.m2 >> 12), (unsigned)(fw >> 8) & 0xFFFFFF, (long)kq); } ps[0] = ps[1] = ps[2] = { 0, 0 }; pp = 0;
         pos = 90; if (!md.pilots) np_begin(a0); }
     void thirds(const Hdr& h) { i64 a = h.s1.re >> 3, b = h.s1.im >> 3, c = h.s3.re >> 3, d = h.s3.im >> 3; ph13.re += c * a + d * b; ph13.im += d * a - c * b; }
     void symbol(C y12) {
         C r = { clampi(rsh(y12.re, 3), 255), clampi(rsh(y12.im, 3), 255) }; ring[n & 2047] = r; sy.symbol(r); n++; if (fy) { bool o = sy.over(TU); fprintf(fy, "%ld %ld %ld %ld %d\n", (long)r.re, (long)r.im, (long)sy.mag, (long)sy.ps, o); }
         if (st == SEARCH) {
-            if (n > 90 && sy.over(TU)) {
-                triggers++; C w[90]; for (int k = 0; k < 90; k++) w[k] = ring[(n - 90 + k) & 2047]; Hdr h = header(w, true);
+            if (n > 90 && n > deaf && sy.over(TU)) {
+                deaf = n + DEAF; triggers++; C w[90]; for (int k = 0; k < 90; k++) w[k] = ring[(n - 90 + k) & 2047]; Hdr h = header(w, true);
                 if (h.m2 > h.pw * TC && MODES[h.pls].len) { accepted++; i64 f20 = (2 * (h.bin - 9) + 1) * BINSTEP / 2; nco(f20 << 11, true); SM = RS = 0; ph13 = pp13 = { 0, 0 }; seen = 0; fineage = 0; good = false; np_clear(); doubt = 0; thirds(h); jump = 0; begin(h, n - 90); fresh = true; st = VERIFY; miss = 0; }
             }
             return;
         }
-        if (n - h0 == 90 + ND && !openloop) fe->fcw = fw;
+        if (n - h0 == 90 + ND && !openloop && fe->wait < 0) { fe->nextf = fw; fe->wait = LAG; if (!LAG) fe->fcw = fw; }
         if (n - 1 - h0 < md.len) {                                  // inside the frame
             int p = pos++; int dn = g.next(); int k = p - 90;
             if (!md.pilots && md.code >= 0) np_symbol(r, k);

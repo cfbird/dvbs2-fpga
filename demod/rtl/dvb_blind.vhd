@@ -38,10 +38,10 @@ architecture rtl of dvb_blind is
   -- symbols
   type a_t is (A_IDLE, A_PRE, A_ASK, A_Q, A_ANG, A_TURN); signal ast : a_t := A_IDLE; signal pos : unsigned(16 downto 0); signal avail, a_last, v_start, v_done : std_logic; signal k : unsigned(14 downto 0); signal gap : unsigned(16 downto 0); signal v_ang : unsigned(15 downto 0);
   signal v_re, v_im : signed(17 downto 0); signal s2r, s2i : signed(17 downto 0); signal pw : unsigned(12 downto 0); signal settle : unsigned(5 downto 0); signal pre : unsigned(1 downto 0);
-  signal f_b0, f_b1, f_s0, f_s1, e_blk, e_sub, e_go : std_logic; signal f_j : unsigned(5 downto 0); signal f_bank, f_head : std_logic; signal g_b0, g_b1, g_s0, g_s1, g_bank, g_head : std_logic; signal g_j : unsigned(5 downto 0);      -- g: of the symbol in the rotator
+  signal f_b0, f_b1, f_s0, f_s1, e_blk, e_sub, e_go : std_logic; signal f_j : unsigned(5 downto 0); signal f_bank, f_head : std_logic; signal g_b0, g_b1, g_s0, g_s1, g_bank, g_head, e_bank, e_head : std_logic; signal g_j : unsigned(5 downto 0);      -- g: of the symbol in the rotator
   signal vr, vi, wr, wi, br, bi : signed(20 downto 0); signal full : std_logic;
   -- rotator: 1 symbol, 2 block, 3 search
-  signal t_v, m_v : std_logic; signal t_re, t_im : signed(20 downto 0); signal t_ang : unsigned(15 downto 0); signal t_tag, m_tag : std_logic_vector(1 downto 0); signal m_re, m_im : signed(21 downto 0); signal rq_a, rq_l, rq_s : std_logic;
+  signal t_v, m_v, inrot : std_logic; signal t_re, t_im : signed(20 downto 0); signal t_ang : unsigned(15 downto 0); signal t_tag, m_tag : std_logic_vector(1 downto 0); signal m_re, m_im : signed(21 downto 0); signal rq_a, rq_l, rq_s : std_logic;
   -- loop and smoother
   type l_t is (L_IDLE, L_ROT, L_WAIT, L_S1, L_S2, L_S3, L_S4, L_SUM, L_RD, L_ADD, L_SUB, L_OUT, L_OUT2, L_ACK); signal lst : l_t := L_IDLE; signal ph : signed(31 downto 0); signal df : signed(16 downto 0); signal step, dq : signed(20 downto 0); signal u24 : signed(26 downto 0);
   signal blk, b, j : unsigned(7 downto 0); signal acc, acc0 : signed(26 downto 0); signal fl, ov, lastone : std_logic; signal pq : unsigned(23 downto 0);
@@ -59,7 +59,7 @@ begin
   rd <= '1' when ast = A_ASK and avail = '1' else '0'; rd_addr <= pos(10 downto 0);
   v_start <= '1' when ast = A_Q else '0'; v_re <= shift_left(resize(q.re, 18), 8); v_im <= shift_left(resize(q.im, 18), 8);
   vec : entity work.cordic_vec generic map (18) port map (clk, rst, v_start, v_re, v_im, v_done, v_ang);
-  rq_a <= '1' when ast = A_TURN and not (full = '1' and f_b1 = '1') else '0';
+  rq_a <= '1' when ast = A_TURN and inrot = '0' and not (full = '1' and f_b1 = '1') else '0';      -- inrot: the g_ marks still belong to the symbol before.  Only matters after a symbol that is exactly 0: cordic_vec needs 3 clocks for it instead of 21 and more
   process (clk) begin
     if rising_edge(clk) then
       gap <= n - pos; avail <= '0'; if gap /= 0 and gap(16) = '0' then avail <= '1'; end if;
@@ -88,11 +88,11 @@ begin
   rq_l <= '1' when lst = L_ROT else '0'; rq_s <= sq_v; adv <= '1' when sq_v = '0' or (rq_a = '0' and rq_l = '0') else '0';
   process (clk) variable t : unsigned(23 downto 0); variable a : unsigned(15 downto 0); begin
     if rising_edge(clk) then
-      t_v <= rq_a or rq_l or rq_s;
+      t_v <= rq_a or rq_l or rq_s; if rq_a = '1' then inrot <= '1'; elsif m_v = '1' and m_tag = "01" then inrot <= '0'; end if;
       if rq_a = '1' then t_tag <= "01"; t_re <= signed(resize(pw, 21)); t_im <= (others => '0'); if psk8 = '1' then t_ang <= shift_left(v_ang, 3); else t_ang <= shift_left(v_ang, 2); end if;
       elsif rq_l = '1' then t_tag <= "10"; t_re <= br; t_im <= bi; t := unsigned(ph(23 downto 0)) + 128; a := t(23 downto 8); if psk8 = '1' then a := shift_left(a, 3); else a := shift_left(a, 2); end if; t_ang <= not a + 1;
       else t_tag <= "11"; t_re <= signed(sq(41 downto 21)); t_im <= signed(sq(20 downto 0)); t_ang <= sq_a; end if;
-      if rst = '1' then t_v <= '0'; end if;
+      if rst = '1' then t_v <= '0'; inrot <= '0'; end if;
     end if;
   end process;
   turn : entity work.cordic_rot generic map (21, 2) port map (clk, t_v, t_re, t_im, t_ang, t_tag, m_v, m_re, m_im, m_tag);
@@ -105,7 +105,7 @@ begin
         if g_s0 = '1' then wr <= m_re(20 downto 0); wi <= m_im(20 downto 0); else wr <= wr + m_re(20 downto 0); wi <= wi + m_im(20 downto 0); end if; e_sub <= g_s1 and look;
       end if;
       if e_blk = '1' then br <= vr; bi <= vi; full <= '1'; elsif lst = L_S4 then full <= '0'; end if;
-      if e_sub = '1' then va(to_integer(g_bank & g_j)) <= std_logic_vector(wr) & std_logic_vector(wi); if g_j = 63 then e_go <= '1'; end if; end if;
+      if e_sub = '1' then va(to_integer(g_bank & g_j)) <= std_logic_vector(wr) & std_logic_vector(wi); e_bank <= g_bank; e_head <= g_head; if g_j = 63 then e_go <= '1'; end if; end if;      -- e_: one clock later g_ may belong to the next symbol
       if rst = '1' or start = '1' then full <= '0'; e_blk <= '0'; e_sub <= '0'; end if;
     end if;
   end process;
@@ -155,7 +155,7 @@ begin
       u_end <= '0';
       if m_v = '1' and m_tag = "11" then oj <= oj + 1; if oj = 0 then ur <= resize(m_re, 28); ui <= resize(m_im, 28); else ur <= ur + m_re; ui <= ui + m_im; end if; if oj = 63 then u_end <= '1'; end if; end if;
       -- score = score + |u|^2; lag = lag + u * conj(u of the piece before)
-      p <= pa * pb; if mc /= 0 then mc <= mc + 1; end if;
+      p <= pa * pb; if mc /= 0 and mc /= 15 then mc <= mc + 1; end if;
       case mc is
         when 0 => if u_end = '1' then cr <= lim16(ur); ci <= lim16(ui); mc <= 1; end if;
         when 1 => pa <= cr; pb <= cr; sc <= unsigned(qsc); lr <= signed(qlr); li <= signed(qli); if zero = '1' then sc <= (others => '0'); lr <= (others => '0'); li <= (others => '0'); end if;
@@ -175,7 +175,7 @@ begin
         when 15 => mc <= 0; ob <= ob + 1;
           if ob = 74 then s_busy <= '0'; np <= np + 1; if head = '0' or wr3 = 2 then wq <= wq + 1; end if; if head = '1' then if wr3 = 2 then wr3 <= 0; else wr3 <= wr3 + 1; end if; end if; end if;
       end case;
-      if e_go = '1' then s_run <= '1'; s_busy <= '1'; s_bank <= g_bank; head <= g_head; zero <= '0'; if np = 0 then zero <= '1'; end if; sj <= (others => '0'); oj <= (others => '0'); sb <= (others => '0'); ob <= (others => '0'); sa <= (others => '0'); inc <= to_unsigned(18944, 16); s_sum <= (others => '0'); end if;
+      if e_go = '1' then s_run <= '1'; s_busy <= '1'; s_bank <= e_bank; head <= e_head; zero <= '0'; if np = 0 then zero <= '1'; end if; sj <= (others => '0'); oj <= (others => '0'); sb <= (others => '0'); ob <= (others => '0'); sa <= (others => '0'); inc <= to_unsigned(18944, 16); s_sum <= (others => '0'); end if;
       if clear = '1' then np <= (others => '0'); wq <= (others => '0'); wr3 <= 2; end if;
       if rst = '1' then s_run <= '0'; s_busy <= '0'; sq_v <= '0'; mc <= 0; np <= (others => '0'); wq <= (others => '0'); wr3 <= 2; u_end <= '0'; end if;
     end if;

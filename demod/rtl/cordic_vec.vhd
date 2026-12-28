@@ -16,7 +16,7 @@ begin
         when IDLE => a <= re; b <= im; if start = '1' then st <= SIZE; end if;
         when SIZE => a <= abs(a); b <= abs(b); left <= a(W - 1); down <= a(W - 1) xor b(W - 1); st <= FIT;
         when FIT =>                                               -- larger part between 2**16 and 2**17
-          if a(W - 1 downto 17) /= 0 or b(W - 1 downto 17) /= 0 then a <= shift_right(a, 1); b <= shift_right(b, 1);
+          if a(W - 1 downto 17) /= 0 or b(W - 1 downto 17) /= 0 then a <= signed(shift_right(unsigned(a), 1)); b <= signed(shift_right(unsigned(b), 1));      -- unsigned: abs(-2**(W-1)) is 2**(W-1) only then
           elsif a = 0 and b = 0 then ang <= (others => '0'); done <= '1'; st <= IDLE;
           elsif a(16) = '0' and b(16) = '0' then a <= shift_left(a, 1); b <= shift_left(b, 1);
           else st <= FLIP; end if;
