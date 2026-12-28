@@ -84,8 +84,8 @@ The tests, the reasons for them, the commands, and the faults they found: [docs/
 
 | Chip | Codes | Logic | Memory | Multipliers | Clock |
 |---|---|---|---|---|---|
-| Spartan-6 LX150 (USRP B210) | all 34 | 24,915 LUT, 20,900 registers | 143 RAMB16 + 9 RAMB8 | 78 DSP48 | 81.6 MHz |
-| Cyclone IV E40 (bladeRF x40) | 17 short | 38,698 LE | 113 M9K | 112 of 9 bits | 83.8 MHz |
+| Spartan-6 LX150 (USRP B210) | all 34 | 23,351 LUT, 20,972 registers | 143 RAMB16 + 9 RAMB8 | 78 DSP48 | 81.6 MHz |
+| Cyclone IV E40 (bladeRF x40) | 17 short | 37,908 LE | 113 M9K | 112 of 9 bits | 84.6 MHz |
 
 Placed and routed without a radio around it; on the Cyclone with a quarter of the soft-bit buffer, so with fewer decoder passes at high speed. Next to the bladeRF x40's own radio logic it does not fit.
 
@@ -93,7 +93,7 @@ Placed and routed without a radio around it; on the Cyclone with a quarter of th
 
 `boards/b210/build.sh` puts the receiver into Ettus' UHD 4.9.0.1 image, on channel A. Channel B does nothing in it, to make room. Nothing is flashed; UHD loads the image over USB and unplugging the radio clears it. `dvb_b210_rx` loads it, tunes, and writes the received packets; its `test` mode sends samples from the computer through the receiver on the chip, without the antenna. It never transmits.
 
-The image uses 57,359 LUTs (62 %), 254 of 268 block RAMs and 154 of 180 multipliers. Placement is partly luck at this size. `SEED=` in front of `build.sh` changes it; the default, 3, meets the timing. The simulated wrapper, read with the host program's own code, returns every packet of three test mixes. On the chip itself, `make_test.py` samples (QPSK and 8PSK, with and without pilots, 11 dB) gave 178 of 178 packets, byte for byte as simulated, and the header readings are those of the C++ model to the last digit. Mixed with 16APSK and 32APSK, which this version cannot decode, it follows the signal and gives the QPSK and 8PSK frames in between, 121 of 121 packets.
+The image uses 55,434 LUTs (60 %), 254 of 268 block RAMs and 154 of 180 multipliers. Placement is partly luck at this size. `SEED=` in front of `build.sh` changes it; the default, 3, meets the timing. The simulated wrapper, read with the host program's own code, returns every packet of three test mixes. On the chip itself, `make_test.py` samples (QPSK and 8PSK, with and without pilots, 11 dB) gave 178 of 178 packets, byte for byte as simulated, and the header readings are those of the C++ model to the last digit. Mixed with 16APSK and 32APSK, which this version cannot decode, it follows the signal and gives the QPSK and 8PSK frames in between, 121 of 121 packets.
 
 **If you built an image before the evening of 2026-12-27, build it again.** Two faults were found then: after a restart the receiver could stay blind to the signal, and ISE had built the matched filter wrongly, which cost 0.2 dB at an Es/N0 of 5 dB and 2 dB at 20 dB. [docs/testing.md](docs/testing.md#faults-found-this-way) tells the story. The live results below come from the images with both faults. The numbers for the receiver's limits do not change: they come from the model and the simulation, which did not have the filter fault.
 
@@ -118,7 +118,7 @@ Symbols from that recording: left as recorded, right with the tilt taken out in 
 
 ### Error correction on the computer: 16APSK and 32APSK
 
-`SOFT=1 boards/b210/build.sh` builds a second version of the image. It has the same demodulator, but sends the soft bits over USB, and the computer does the LDPC and BCH decoding. That halves the block RAM in the FPGA and adds 16APSK and 32APSK. `dvb_b210_rx` works with both images and notices by itself which one is loaded. The image uses 48,305 LUTs (52 %), 122 block RAMs (45 %) and 156 multipliers (86 %); slowest path 17.2 ns of 17.9 ns with the default placement (`SEED=7`). An unlucky placement can miss the timing, so far always in the USB interface of Ettus' design; `build.sh` then sets the image aside.
+`SOFT=1 boards/b210/build.sh` builds a second version of the image. It has the same demodulator, but sends the soft bits over USB, and the computer does the LDPC and BCH decoding. That halves the block RAM in the FPGA and adds 16APSK and 32APSK. `dvb_b210_rx` works with both images and notices by itself which one is loaded. The image uses 48,550 LUTs (53 %), 122 block RAMs (45 %) and 156 multipliers (86 %); slowest path 17.2 ns of 17.9 ns with the default placement (`SEED=7`). An unlucky placement can miss the timing, so far always in the USB interface of Ettus' design; `build.sh` then sets the image aside.
 
 The decoder on the computer (`decoder/soft_fec.hpp`, plain C++ with the compiler's vector types) gives the same bits as the VHDL decoder's model, frame by frame, and does 4.4 million symbols per second on one core of the laptop used here in the worst case (32APSK normal frames, all 25 passes), 18 million when the signal is good. That needs `-march=native` when compiling: without it the compiler uses only the oldest vector instructions, the result is the same, but nine times slower and too slow for a weak 32APSK signal above 0.48 million symbols per second. The words on USB are numbered; if some are lost, the frame is dropped, never patched together.
 
@@ -150,11 +150,13 @@ A second pass, five minutes later. In the middle of each burst the B210 sent its
 
 <img src="docs/constellation-2msps.png" width="560" alt="Constellations of QPSK, 8PSK, 16APSK and 32APSK at 2 million symbols per second">
 
-One second of each mode, again with a pause for raw samples in the middle, in 32APSK from the middle to the end. The chip gave 9,491 packets, all exactly as sent, and none is missing outside the pause and the start of the burst. The start takes longer than at 800,000 symbols per second because looking at one possible header keeps the receiver busy for 5,361 clocks; at this speed that is 191 symbols, and the real header often comes while it looks at a wrong one. The exact model shows the same.
+One second of each mode, again with a pause for raw samples in the middle, in 32APSK from the middle to the end. The chip gave 9,491 packets, all exactly as sent, and none is missing outside the pause and the start of the burst. The start takes longer than at 800,000 symbols per second because looking at one possible header keeps the receiver busy for 5,361 clocks; at this speed that is 191 symbols, and the real header often came while it looked at a wrong one. The exact model shows the same.
+
+That was the receiver of that morning. The present one notes the strongest candidate that comes in the meantime and looks at it next. In the exact model, with bursts of six frames in ten modes at 16, 28 and 41 clocks per symbol, 617 of 624 bursts now lose only the first frame, which serves to find the signal; before, it was 33 of the same 624. This has not been on the air yet, and the tests with stored samples cannot show it, because they run slowly.
 
 Faster than that has not been decoded live. Without a signal, the B210 delivered all its words over USB 3 for ten seconds at 3.5 million.
 
-Ettus' constraint file lets ISE check the radio clock only at 30.72 MHz, half of what it runs at with one channel. The patch adds the missing rule, and `check_timing.sh` checks the finished image for one channel at 56 MHz, the most the program asks for: no errors, slowest path 17.25 ns of the 17.86 ns there are. `check_dsp.py` then looks at the finished layout for the fault that ISE made in the matched filter.
+Ettus' constraint file lets ISE check the radio clock only at 30.72 MHz, half of what it runs at with one channel. The patch adds the missing rule, and `check_timing.sh` checks the finished image for one channel at 56 MHz, the most the program asks for: no errors, slowest path 17.21 ns of the 17.86 ns there are. `check_dsp.py` then looks at the finished layout for the fault that ISE made in the matched filter.
 
 ## LDPC decoder
 
@@ -228,6 +230,7 @@ python3 demod/sim/check_symbols.py quick                 # VHDL against the mode
 python3 demod/sim/check_apsk.py                          # 16APSK and 32APSK, all ring ratios; also bursts
 python3 demod/sim/check_pace.py                          # the same at the speed of the radio, with symbols that are exactly 0
 python3 demod/sim/check_restart.py                       # after a restart in noise or in a signal: as after power-up?
+python3 demod/sim/check_burst.py                         # bursts with pauses between them; how many frames does each lose at its start?  Also demod/sim/tb_queue/run.sh
 python3 demod/sim/check_ranges.py                        # in GHDL itself, which stops when a number leaves its range; slow
 CXX=clang++ OPT=-O2 demod/sim/fast.sh dvb_rx demod/sim/run_rx.cpp decoder/work/run_rx "" $(demod/sim/files.sh all)      # the whole receiver, 6 minutes to compile
 python3 demod/sim/check_rx.py 18 1 frames=8

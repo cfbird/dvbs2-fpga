@@ -26,7 +26,7 @@ end entity;
 architecture rtl of dvb_header is
   constant SOF : std_logic_vector(0 to 25) := "01100011010010111010000010";
   constant SCR : std_logic_vector(0 to 63) := x"719D83C953422DFA";
-  constant COVER : std_logic_vector(0 to 31) := x"90AC2DDD";
+  constant COV_MASK : std_logic_vector(0 to 31) := x"90AC2DDD";
   type state_t is (IDLE, LOAD, TURN, NEXT_STEP, SUMS, FINISH); signal st : state_t := IDLE;
   signal k : natural range 0 to 127; signal n : natural range 0 to 255; signal bin : natural range 0 to 18; signal srch, pass2 : std_logic;
   signal f, bf : signed(15 downto 0); signal q, q0, bq : signed(22 downto 0);
@@ -94,7 +94,7 @@ begin
       hv <= vv and pass2; hk <= kk; m := j(5 downto 1);
       if kk < 26 then hbit <= SOF(kk mod 26); xr <= x; xi <= y;
       else
-        hbit <= (bpls(6) and m(0)) xor (bpls(5) and m(1)) xor (bpls(4) and m(2)) xor (bpls(3) and m(3)) xor (bpls(2) and m(4)) xor bpls(1) xor (bpls(7) and COVER(to_integer(m))) xor (bpls(0) and j(0)) xor SCR(to_integer(j(5 downto 0)));
+        hbit <= (bpls(6) and m(0)) xor (bpls(5) and m(1)) xor (bpls(4) and m(2)) xor (bpls(3) and m(3)) xor (bpls(2) and m(4)) xor bpls(1) xor (bpls(7) and COV_MASK(to_integer(m))) xor (bpls(0) and j(0)) xor SCR(to_integer(j(5 downto 0)));
         if bpls(7) = '1' then xr <= y; xi <= -x; else xr <= x; xi <= y; end if;
       end if;
       if clr = '1' then ar <= (others => '0'); ai <= (others => '0'); br <= (others => '0'); bi <= (others => '0'); cr <= (others => '0'); ci <= (others => '0');
@@ -111,7 +111,7 @@ begin
     if rising_edge(clk) then
       nn(1 to 9) <= nn(0 to 8); nv(1 to 9) <= nv(0 to 8);
       u := to_unsigned(nn(0), 8); m := u(4 downto 0); qe <= even(to_integer(m)); qo <= odd(to_integer(m));
-      sa <= SCR(2 * to_integer(m)) xor (u(5) and COVER(to_integer(m))); sc <= SCR(2 * to_integer(m) + 1) xor u(6) xor (u(5) and COVER(to_integer(m))); s2 <= u(5);
+      sa <= SCR(2 * to_integer(m)) xor (u(5) and COV_MASK(to_integer(m))); sc <= SCR(2 * to_integer(m) + 1) xor u(6) xor (u(5) and COV_MASK(to_integer(m))); s2 <= u(5);
       a := neg(resize(signed(qe(23 downto 12)), 18), sa) + neg(resize(signed(qo(23 downto 12)), 18), sc); b := neg(resize(signed(qe(11 downto 0)), 18), sa) + neg(resize(signed(qo(11 downto 0)), 18), sc);
       if s2 = '1' then hr(0) <= b; hi(0) <= -a; else hr(0) <= a; hi(0) <= b; end if;      -- belongs to nn(2)
       -- stage i sees input number nn(2 + i) - (delays before it)

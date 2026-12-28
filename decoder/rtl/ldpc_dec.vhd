@@ -104,6 +104,9 @@ architecture rtl of ldpc_dec is
   signal ul_addr : natural range 0 to ADDRS; signal ul_v : std_logic_vector(1 to 3); signal ul_busy : std_logic; signal sh : std_logic_vector(P + 6 downto 0); signal cnt : natural range 0 to P + 7; signal left : natural range 0 to MAX_GROUPS * 45;
   signal m_valid_i : std_logic;
 
+  function code_no(c : unsigned; m : positive) return natural is variable r : natural := to_integer(c); begin for i in 1 to 63 / m loop if r >= m then r := r - m; end if; end loop; return r; end;      -- c mod m for any 6-bit c
+  function wrap1(x : natural; m : positive) return natural is begin if x >= m then return x - m; else return x; end if; end;
+  function wrap2(x : natural; m : positive) return natural is begin if x >= 2 * m then return x - 2 * m; elsif x >= m then return x - m; else return x; end if; end;
   function less1(m : unsigned(4 downto 0)) return unsigned is begin if m = 0 then return m; else return m - 1; end if; end;
   function signed_msg(neg : std_logic; m : unsigned(4 downto 0)) return signed is variable r : signed(5 downto 0); begin r := signed('0' & m); if neg = '1' then r := -r; end if; return r; end;
 begin
@@ -112,12 +115,12 @@ begin
   m_valid_i <= '1' when cnt >= 8 else '0'; m_valid <= m_valid_i; m_data <= sh(P + 6 downto P - 1); m_last <= '1' when left = 1 and cnt >= 8 else '0'; m_ok <= ok; m_iter <= iter; m_code <= to_unsigned(ci, 6);
 
   ---------------------------------------------------------------- control
-  c0 <= ('1', pass2, first, '0', '0', j, t, lbase mod (MAX_LAYERS * S), sbase mod (MAX_EDGES * S)) when state = RUN and stop = '0' else IDLE;
+  c0 <= ('1', pass2, first, '0', '0', j, t, wrap1(lbase, MAX_LAYERS * S), wrap1(sbase, MAX_EDGES * S)) when state = RUN and stop = '0' else IDLE;
   process (clk) variable pl : place_t; begin
     if rising_edge(clk) then
       rom_q <= ROM(e mod 2 ** AB);
       case state is
-        when WAITING => ok <= '0'; ci <= to_integer(code) mod CODES'length; ps8 <= psk8; maxit <= max_iter; if max_iter = 0 then maxit <= to_unsigned(1, 6); end if; if s_valid = '1' then state <= LOOKUP; end if;
+        when WAITING => ok <= '0'; ci <= code_no(code, CODES'length); ps8 <= psk8; maxit <= max_iter; if max_iter = 0 then maxit <= to_unsigned(1, 6); end if; if s_valid = '1' then state <= LOOKUP; end if;
         when LOOKUP  => cd <= CODES(ci); ld(0) <= ('0', 0, 0, 0, 0); ld(1) <= THIRD1(ci); ld(2) <= THIRD2(ci); lc <= 0; if ps8 = '1' and CODES(ci).order = 1 then lc <= 2; elsif ps8 = '1' and CODES(ci).order = 2 then lc <= 1; end if; ld_left <= (CODES(ci).info + CODES(ci).layers) * 360; state <= LOAD;
         when LOAD    =>
           e <= cd.first; e0 <= cd.first; j <= 0; t <= 0; pass2 <= '0'; first <= '1'; lbase <= 0; sbase <= 0; sbase0 <= 0; layer <= 0; iter <= to_unsigned(1, 6);
@@ -154,7 +157,7 @@ begin
       if rst = '1' then state <= WAITING; end if;
     end if;
   end process;
-  e1.group_no <= to_integer(unsigned(rom_q(EB - 1 downto EB - GB))) mod MAX_GROUPS; e1.sw <= to_integer(unsigned(rom_q(LB + WB + 1 downto LB + 2))) mod S; e1.sp <= to_integer(unsigned(rom_q(LB + 1 downto 2))) mod P; e1.wrap <= rom_q(1); e1.last <= rom_q(0);
+  e1.group_no <= wrap1(to_integer(unsigned(rom_q(EB - 1 downto EB - GB))), MAX_GROUPS); e1.sw <= wrap1(to_integer(unsigned(rom_q(LB + WB + 1 downto LB + 2))), S); e1.sp <= wrap1(to_integer(unsigned(rom_q(LB + 1 downto 2))), P); e1.wrap <= rom_q(1); e1.last <= rom_q(0);
 
   process (clk) begin
     if rising_edge(clk) then
@@ -167,13 +170,13 @@ begin
   process (clk) variable w : natural range 0 to 2 * S; begin
     if rising_edge(clk) then
       w := e1.sw + c(1).t; if w >= S then w := w - S; end if; w0 <= w; if w = S - 1 then w1 <= 0; else w1 <= w + 1; end if; gbase <= e1.group_no * S; sp(2) <= e1.sp;
-      ad0(3) <= (gbase + w0) mod ADDRS; ad1(3) <= (gbase + w1) mod ADDRS;
+      ad0(3) <= wrap1(gbase + w0, ADDRS); ad1(3) <= wrap1(gbase + w1, ADDRS);
       for l in 0 to P - 1 loop
-        if state = UNLOAD then ra(l) <= ul_addr mod ADDRS; elsif l < sp(2) then ra(l) <= (gbase + w1) mod ADDRS; else ra(l) <= (gbase + w0) mod ADDRS; end if;
+        if state = UNLOAD then ra(l) <= wrap1(ul_addr, ADDRS); elsif l < sp(2) then ra(l) <= wrap1(gbase + w1, ADDRS); else ra(l) <= wrap1(gbase + w0, ADDRS); end if;
       end loop;
       sp(3 to 10) <= sp(2 to 9); ad0(4 to 10) <= ad0(3 to 9); ad1(4 to 10) <= ad1(3 to 9);
       for l in 0 to P - 1 loop
-        x5(l) <= raw((l + (sp(4) / 4) * 4) mod P); a6(l) <= x5((l + sp(5) mod 4) mod P);
+        x5(l) <= raw(wrap1(l + (sp(4) / 4) * 4, P)); a6(l) <= x5(wrap1(l + (sp(5) mod 4), P));
       end loop;
     end if;
   end process;
@@ -185,7 +188,7 @@ begin
 
   ---------------------------------------------------------------- messages of the last iteration
   process (clk) begin
-    if rising_edge(clk) then mag_ra <= (c(4).lb + c(4).t) mod (MAX_LAYERS * S); sgn_ra <= (c(4).sb + c(4).t) mod (MAX_EDGES * S); v2c_ra <= c(4).j * 2 ** WB + c(4).t; mag_a6 <= mag_ra; sgn_a6 <= sgn_ra; end if;
+    if rising_edge(clk) then mag_ra <= wrap1(c(4).lb + c(4).t, MAX_LAYERS * S); sgn_ra <= wrap1(c(4).sb + c(4).t, MAX_EDGES * S); v2c_ra <= c(4).j * 2 ** WB + c(4).t; mag_a6 <= mag_ra; sgn_a6 <= sgn_ra; end if;
   end process;
   mags : entity work.ldpc_ram generic map (MAX_LAYERS * S, 15 * P) port map (clk, mag_we, mag_wa, mag_ra, mag_d, mag_q);
   sgns : entity work.ldpc_ram generic map (MAX_EDGES * S, P) port map (clk, sgn_we, sgn_wa, sgn_ra, sgn_d, sgn_q);
@@ -224,10 +227,10 @@ begin
         end if;
         line(0)(l) <= q;
         -- 9 -> 10 -> 11: rotate back and write
-        y10(l) <= ap9((l + P + P - (sp(9) / 4) * 4) mod P);
-        if state = LOAD then wa(l) <= ld(lc).addr mod ADDRS; wd(l) <= resize(s_llr, 8); if l = ld(lc).lane then we(l) <= s_valid; else we(l) <= '0'; end if;
+        y10(l) <= ap9(wrap2(l + P + P - (sp(9) / 4) * 4, P));
+        if state = LOAD then wa(l) <= wrap1(ld(lc).addr, ADDRS); wd(l) <= resize(s_llr, 8); if l = ld(lc).lane then we(l) <= s_valid; else we(l) <= '0'; end if;
         else
-          wd(l) <= y10((l + P - sp(10) mod 4) mod P); we(l) <= c(10).v and c(10).pass2; if l < sp(10) then wa(l) <= ad1(10); else wa(l) <= ad0(10); end if;
+          wd(l) <= y10(wrap1(l + P - (sp(10) mod 4), P)); we(l) <= c(10).v and c(10).pass2; if l < sp(10) then wa(l) <= ad1(10); else wa(l) <= ad0(10); end if;
         end if;
       end loop;
       line(1 to S - 1) <= line(0 to S - 2);

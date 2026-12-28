@@ -34,14 +34,15 @@ architecture rtl of dvb_track is
   -- symbols arriving
   signal v : std_logic_vector(1 to 7) := (others => '0'); signal r : cpx9_t; signal n : unsigned(16 downto 0); signal enough : unsigned(6 downto 0);
   type ram_t is array (0 to 2047) of std_logic_vector(17 downto 0); signal ram : ram_t := (others => (others => '0')); signal ram_a : unsigned(10 downto 0); signal ram_q : std_logic_vector(17 downto 0);
-  signal sy_v, sy_f, sy_done, sy_found : std_logic;
+  signal sy_v, sy_f, sy_done, sy_found : std_logic; signal sy_mag : unsigned(20 downto 0);
+  signal pend, pend_set, h_from_q : std_logic := '0'; signal pend_hstart : unsigned(16 downto 0) := (others => '0'); signal pend_mag : unsigned(20 downto 0) := (others => '0');
   -- frame being received
   signal run, due, clr_due : std_logic; signal h0, blk0, blkstart : unsigned(16 downto 0); signal blk : natural range 0 to 31; signal md : mode_t; signal mlen : unsigned(16 downto 0); signal since, tgt, kp : unsigned(16 downto 0); signal gi : unsigned(16 downto 0);
   signal g_clear, g_step : std_logic; signal g_q : std_logic_vector(1 downto 0); signal in_pil, p0, p1, p2 : std_logic; signal ur : cpx9_t; signal uv, uv0, uv1, uv2, uvz, uvl : std_logic; signal pwr : unsigned(17 downto 0);
   type sums_t is array (0 to 2) of signed(14 downto 0); signal ps_r, ps_i : sums_t; signal pp : unsigned(23 downto 0); signal ev_pil, clr_pil : std_logic; signal pb : natural range 0 to 31; signal pb_addr : unsigned(10 downto 0); signal pb_pos_lat, pb_pos : unsigned(16 downto 0);
   -- APSK payload power (pdp, nd) and pre-frame accumulator for symbols arriving during header decode
-  signal pdp, pdp_lat : unsigned(31 downto 0); signal pdp_pre : unsigned(27 downto 0); signal nd, nd_lat : unsigned(14 downto 0); signal nd_pre : unsigned(9 downto 0); signal pre_on : std_logic;
-  attribute use_dsp48 : string; attribute use_dsp48 of pp : signal is "no"; attribute use_dsp48 of pdp : signal is "no"; attribute use_dsp48 of pdp_pre : signal is "no";      -- fed by pwr (DSP48A1): keep out of DSP accumulators (ISE 14.7 OPMODE fault)
+  signal pdp, pdp_lat : unsigned(31 downto 0); signal pdp_pre, pdp_q : unsigned(27 downto 0); signal nd, nd_lat : unsigned(14 downto 0); signal nd_pre, nd_q : unsigned(10 downto 0); signal pre_on : std_logic;
+  attribute use_dsp48 : string; attribute use_dsp48 of pp : signal is "no"; attribute use_dsp48 of pdp : signal is "no"; attribute use_dsp48 of pdp_pre : signal is "no"; attribute use_dsp48 of pdp_q : signal is "no";      -- fed by pwr (DSP48A1): keep out of DSP accumulators (ISE 14.7 OPMODE fault)
   -- header decoder
   signal h_start, h_search, h_busy, h_rd, h_done : std_logic; signal h_first, h_addr : unsigned(10 downto 0); signal h_pls : std_logic_vector(7 downto 0); signal h_step : unsigned(4 downto 0); signal h_like : unsigned(35 downto 0); signal h_pow : unsigned(23 downto 0);
   signal h1r, h1i, h3r, h3i : signed(17 downto 0); signal hzr, hzi : signed(18 downto 0);
@@ -80,7 +81,7 @@ begin
       ram_q <= ram(to_integer(ram_a));
     end if;
   end process;
-  find : entity work.dvb_sync port map (clk, rst, v(1), r.re, r.im, sy_done, sy_f, open, open);
+  find : entity work.dvb_sync port map (clk, rst, v(1), r.re, r.im, sy_done, sy_f, sy_mag, open);
   ------------------------------------------------------------ arriving symbols: pilots, end of the frame
   gold : entity work.dvb_gold port map (clk, g_clear, g_step, g_q);
   g_step <= '1' when run = '1' and tgt(16) = '0' and tgt > gi else '0';
@@ -115,9 +116,14 @@ begin
         if v(4) = '1' and pre_on = '1' and APSK then pdp <= resize(pdp_pre, 32) + pwr; nd <= resize(nd_pre, 15) + 1; else pdp <= resize(pdp_pre, 32); nd <= resize(nd_pre, 15); end if;
       end if;            -- a new frame has begun
       if st = BEGIN_1 then blkstart <= h0 + 90; blk0 <= h0 + 90; end if;
+      if pend_set = '1' then pdp_q <= (others => '0'); nd_q <= (others => '0');
+      elsif v(4) = '1' and pend = '1' and APSK then pdp_q <= pdp_q + pwr; nd_q <= nd_q + 1; end if;
       if st = READY and lk = SEARCH then run <= '0'; due <= '0'; ev_pil <= '0'; pre_on <= '0'; end if;
-      if h_start = '1' and h_search = '1' then pre_on <= '1'; pdp_pre <= (others => '0'); nd_pre <= (others => '0'); end if;
-      if rst = '1' then v <= (others => '0'); n <= (others => '0'); enough <= (others => '0'); run <= '0'; due <= '0'; ev_pil <= '0'; uv <= '0'; in_pil <= '0'; blk <= 0; pre_on <= '0'; pdp <= (others => '0'); nd <= (others => '0'); pdp_pre <= (others => '0'); nd_pre <= (others => '0'); end if;
+      if h_start = '1' and h_search = '1' then
+        pre_on <= '1';
+        if h_from_q = '1' then pdp_pre <= pdp_q; nd_pre <= nd_q; else pdp_pre <= (others => '0'); nd_pre <= (others => '0'); end if;
+      end if;
+      if rst = '1' then v <= (others => '0'); n <= (others => '0'); enough <= (others => '0'); run <= '0'; due <= '0'; ev_pil <= '0'; uv <= '0'; in_pil <= '0'; blk <= 0; pre_on <= '0'; pdp <= (others => '0'); nd <= (others => '0'); pdp_pre <= (others => '0'); nd_pre <= (others => '0'); pdp_q <= (others => '0'); nd_q <= (others => '0'); end if;
     end if;
   end process;
   g_clear <= '1' when st = BEGIN_2 else '0';
@@ -155,11 +161,15 @@ begin
     end if;
   end process;
   ------------------------------------------------------------ the worker: one thing after the other
-  process (clk) variable u : unsigned(17 downto 0); variable left : natural range 0 to 2047; variable u27 : unsigned(26 downto 0); variable s34 : signed(33 downto 0); variable s18 : signed(17 downto 0); variable ks : unsigned(15 downto 0); variable u24 : unsigned(23 downto 0); variable u26 : unsigned(25 downto 0); variable u25 : unsigned(24 downto 0); variable sq_rem, sq_tri : unsigned(14 downto 0); variable age_s, hdr_age : unsigned(16 downto 0); begin
+  process (clk) variable u : unsigned(17 downto 0); variable left : natural range 0 to 2047; variable u27 : unsigned(26 downto 0); variable s34 : signed(33 downto 0); variable s18 : signed(17 downto 0); variable ks : unsigned(15 downto 0); variable u24 : unsigned(23 downto 0); variable u26 : unsigned(25 downto 0); variable u25 : unsigned(24 downto 0); variable sq_rem, sq_tri : unsigned(14 downto 0); variable age_s, hdr_age, pend_age : unsigned(16 downto 0); begin
     if rising_edge(clk) then
-      h_start <= '0'; a_start <= '0'; d_start <= '0'; j_valid <= '0'; clr_due <= '0'; clr_pil <= '0'; frame <= '0'; missed <= '0'; b_start <= '0'; b_next <= '0'; b_flush <= '0'; b_clear <= '0'; b_abort <= '0'; overrun <= '0'; x_go <= '0';
+      h_start <= '0'; h_from_q <= '0'; pend_set <= '0'; a_start <= '0'; d_start <= '0'; j_valid <= '0'; clr_due <= '0'; clr_pil <= '0'; frame <= '0'; missed <= '0'; b_start <= '0'; b_next <= '0'; b_flush <= '0'; b_clear <= '0'; b_abort <= '0'; overrun <= '0'; x_go <= '0';
       late <= '0'; if since(16) = '0' and since >= 154 then late <= '1'; end if; if jset = '1' and late = '1' then f <= f - jump; jset <= '0'; end if;      -- 64 symbols after the header
-      hdr_age := n - (h0 + mlen);
+      hdr_age := n - (h0 + mlen); pend_age := n - pend_hstart;
+      -- keep the strongest trigger seen while the header decoder is busy (or during the end of VERIFY)
+      if sy_done = '1' and sy_f = '1' and enough = 91 and ((lk = SEARCH and (st = SRCH_W or st = SRCH_1 or (st = SRCH_2 and h_ok = '0'))) or (lk = VERIFY and ((run = '1' and since >= mlen) or st = HDR_W or st = HDR_1 or (st = HDR_2 and h_ok = '0')))) then
+        if pend = '0' or sy_mag > pend_mag then pend <= '1'; pend_hstart <= n - 90; pend_mag <= sy_mag; pend_set <= '1'; end if;
+      end if;
       if np = '1' and np_over = '0' and (b_over = '1' or (due = '1' and b_done = '0' and hdr_age >= 1900)) then
         np_over <= '1'; b_abort <= '1'; b_clear <= '1'; b_flush_on <= '0'; if good = '1' then overrun <= '1'; end if;
       end if;
@@ -169,7 +179,16 @@ begin
       case st is
         when READY =>
           if lk = SEARCH then
-            if sy_done = '1' and sy_f = '1' and enough = 91 then hstart <= n - 90; h_first <= n(10 downto 0) - 90; h_search <= '1'; h_start <= '1'; st <= SRCH_W; end if;
+            if sy_done = '1' then
+              if pend = '1' and pend_age(16 downto 10) = "0000000" and (sy_f = '0' or enough /= 91 or sy_mag <= pend_mag) then
+                hstart <= pend_hstart; h_first <= pend_hstart(10 downto 0); h_search <= '1'; h_start <= '1'; h_from_q <= '1'; st <= SRCH_W;
+                if sy_f = '1' and enough = 91 then pend_hstart <= n - 90; pend_mag <= sy_mag; pend_set <= '1'; else pend <= '0'; end if;      -- a new one in this very symbol, but weaker: it comes next
+              elsif sy_f = '1' and enough = 91 then
+                hstart <= n - 90; h_first <= n(10 downto 0) - 90; h_search <= '1'; h_start <= '1'; pend <= '0'; st <= SRCH_W;
+              elsif pend = '1' then
+                pend <= '0';
+              end if;
+            end if;
           elsif b_valid = '1' and b_next = '0' and np_over = '0' then st <= BLOCK_1;
           elsif ev_pil = '1' and clr_pil = '0' then clr_pil <= '1'; st <= PIL_1;
           elsif due = '1' and clr_due = '0' and (b_done = '1' or np_over = '1') then clr_due <= '1'; hstart <= h0 + mlen; h_first <= h0(10 downto 0) + mlen(10 downto 0); h_search <= '0'; h_start <= '1'; st <= HDR_W; end if;
@@ -179,7 +198,7 @@ begin
         when SRCH_2 =>
           miss <= 0;
           if h_ok = '1' then
-            f <= f - shift_left(resize((signed('0' & h_step & '0') - 17) * to_signed(1573, 12), 32), 11); ssm <= (others => '0'); srs <= (others => '0'); nk <= (others => '0'); have_p <= '0'; phr <= (others => '0'); phi <= (others => '0'); ppr <= (others => '0'); ppi <= (others => '0'); seen <= 0; age <= 0; good <= '0'; lk <= VERIFY; young <= '1'; doubt <= (others => '0'); b_clear <= '1'; jset <= '0'; jump <= (others => '0');
+            f <= f - shift_left(resize((signed('0' & h_step & '0') - 17) * to_signed(1573, 12), 32), 11); ssm <= (others => '0'); srs <= (others => '0'); nk <= (others => '0'); have_p <= '0'; phr <= (others => '0'); phi <= (others => '0'); ppr <= (others => '0'); ppi <= (others => '0'); seen <= 0; age <= 0; good <= '0'; lk <= VERIFY; young <= '1'; doubt <= (others => '0'); b_clear <= '1'; jset <= '0'; jump <= (others => '0'); pend <= '0';
             a_re <= resize(hzr, 42); a_im <= resize(hzi, 42); a_start <= '1'; ok <= '1'; h0 <= hstart; fresh <= '1'; pw1 <= h_pow; st <= FOUND_ANG;
           else st <= READY; end if;
         ---------------- the header that ends a frame
@@ -187,7 +206,7 @@ begin
         when HDR_1 => c3r <= h3r(17 downto 3); c3i <= h3i(17 downto 3); c1r <= h1r(17 downto 3); c1i <= h1i(17 downto 3); d_wait <= d_wait + 1; if d_wait = 4 then st <= HDR_2; end if;
         when HDR_2 =>
           ok <= h_ok; frame <= '1'; missed <= not h_ok; jump <= (others => '0');
-          if lk = VERIFY and h_ok = '0' then lk <= SEARCH; st <= READY; else lk <= LOCK; a_re <= resize(hzr, 42); a_im <= resize(hzi, 42); a_start <= '1'; st <= HDR_ANG; end if;
+          if lk = VERIFY and h_ok = '0' then lk <= SEARCH; st <= READY; else lk <= LOCK; pend <= '0'; a_re <= resize(hzr, 42); a_im <= resize(hzi, 42); a_start <= '1'; st <= HDR_ANG; end if;
           if lk = VERIFY and pw1 > shift_left(resize(h_pow, h_pow'length + 1), 1) then loud <= '1'; phr <= (others => '0'); phi <= (others => '0'); ssm <= (others => '0'); srs <= (others => '0'); nk <= (others => '0'); end if;      -- the first header of a burst came before the level control had settled: all averages begin with the second
         when HDR_ANG => if a_done = '1' then hang <= a_ang; nang <= a_ang; st <= TAIL; end if;
         when TAIL =>                                              -- the last run of data symbols
@@ -341,7 +360,7 @@ begin
         when SCALE_3 => st <= READY; np_over <= '0'; b_start <= np; b_first <= h0 + 90; b_count <= to_unsigned(md.data, 15); b_look <= '0'; if age = 0 then b_look <= '1'; end if; b_fast <= '0'; if (psk8 = '0' and kq >= 320) or (psk8 = '1' and kq >= 1000) then b_fast <= '1'; end if;
         when others => st <= READY;
       end case;
-      if rst = '1' then st <= READY; fresh <= '0'; loud <= '0'; pw1 <= (others => '0'); lk <= SEARCH; f <= (others => '0'); good <= '0'; miss <= 0; seen <= 0; age <= 0; doubt <= (others => '0'); young <= '0'; jset <= '0'; np <= '0'; np_over <= '0'; b_flush_on <= '0'; tstart <= '0'; jump <= (others => '0'); kq <= (others => '0'); kq_pay <= (others => '0'); amp <= (others => '0'); nk <= (others => '0'); p_pay <= (others => '0'); have_p <= '0'; pay_pls <= (others => '0'); pay_ret <= '0'; bps <= to_unsigned(2, 3); ring <= (others => '0'); cur_pls <= (others => '0'); end if;
+      if rst = '1' then st <= READY; fresh <= '0'; loud <= '0'; pw1 <= (others => '0'); lk <= SEARCH; f <= (others => '0'); good <= '0'; miss <= 0; seen <= 0; age <= 0; doubt <= (others => '0'); young <= '0'; jset <= '0'; np <= '0'; np_over <= '0'; b_flush_on <= '0'; tstart <= '0'; jump <= (others => '0'); kq <= (others => '0'); kq_pay <= (others => '0'); amp <= (others => '0'); nk <= (others => '0'); p_pay <= (others => '0'); have_p <= '0'; pay_pls <= (others => '0'); pay_ret <= '0'; bps <= to_unsigned(2, 3); ring <= (others => '0'); cur_pls <= (others => '0'); pend <= '0'; pend_hstart <= (others => '0'); pend_mag <= (others => '0'); pend_set <= '0'; h_from_q <= '0'; end if;
     end if;
   end process;
 end architecture;

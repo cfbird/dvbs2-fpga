@@ -24,6 +24,8 @@ Everything is started from the top folder. The comparing tests end with an exit 
 | `demod/sim/check_apsk.py` | the same for 16APSK and 32APSK, 46 cases: every ring ratio, data as strong as the pilots or not, a new mode every frame, bursts out of silence, many missing headers, at the speed of the radio too | the level decides here, not only the phase |
 | `demod/sim/check_pace.py` | the same with symbols at the speed of the radio, and with symbols that are exactly zero in awkward places | `check_symbols.py` waits until the receiver is ready for the next symbol; a radio does not. 84 runs, those with pilots down to 16 clocks per symbol |
 | `demod/sim/check_restart.py` | a restart in noise or in the middle of a signal; the soft bits afterwards must be those after power-up | see below |
+| `demod/sim/check_burst.py` | bursts with pauses between them, from 200 to 25,000 symbols, at the speed of the radio; also counts how many frames each burst loses at its start | a burst has to be found anew each time, and what the receiver does while it is busy with a wrong candidate decides how fast |
+| `demod/sim/tb_queue/run.sh` | six cases around the noted second candidate, made to the clock: a sync and a header decoder that do as they are told, around the real `dvb_track` | cases that random signals hit once in many thousand searches |
 | `demod/sim/check_ranges.py` | the tracking logic in GHDL itself, over an hour | the fast simulation (CXXRTL) lets a number run over in silence, GHDL stops |
 | `demod/sim/check_overrun.py` | the output blocked for up to 700,000 clocks | frames may be lost then, but never mixed up |
 | `decoder/sim/check.py`, `check_fec.py`, `check_bch.py` | LDPC, BCH and both together against the models; with `psk8` the three bit orders of 8PSK, with `hurry` the early stop at different moments (nine in `check_fec.py`, seven in `check.py`), with `stall` pauses on both sides | most frames are too noisy on purpose: the wrong bits must be the same wrong bits |
@@ -94,7 +96,7 @@ A few metres indoors at 14 to 20 dB say nothing about range or about fading. The
 
 ISE's own report is not enough here. Ettus' constraint file lets it check the radio clock only at half its speed, so a faulty image can be called good. `boards/b210/check_timing.sh` checks the finished image at the real 56 MHz, and `build.sh` throws away an image that misses it.
 
-One clock at 56 MHz is 17.86 ns. The slowest path of the present image with the decoder (seed 3) takes 17.25 ns, that of the image with soft bits (seed 7) 17.23 ns, with no errors for setup or hold. Of the same source, seed 5 (17.26 ns) and for soft bits seed 4 (17.26 ns) also meet the timing.
+One clock at 56 MHz is 17.86 ns. The slowest path of the present image with the decoder (seed 3) takes 17.21 ns, that of the image with soft bits (seed 7) 17.13 ns, with no errors for setup or hold.
 
 ## Faults found this way
 
@@ -118,4 +120,5 @@ One clock at 56 MHz is 17.86 ns. The slowest path of the present image with the 
 - Roll-off 0.25 on the chip.
 - Lost USB data on a real B210: the reader was tested with words left out.
 - Live signals faster than 2 million symbols per second.
-- While searching, the receiver needs 5,361 clocks to look at a possible header and does not look at others meanwhile, so at high symbol rates it can take a few frames to find a signal. The model has to be told this (`deaf=`); other small delays of the VHDL during the search are not in the model.
+- While searching, the receiver needs 5,361 clocks to look at a possible header. Of those that come meanwhile it notes the strongest and looks at it next. The model has to be told how long this takes (`deaf=`, in symbols); other small delays of the VHDL during the search are not in the model.
+- A receiver that has lost its signal waits for five missing headers at the old timing before it searches. A burst that begins within that time at another moment loses up to five frames.

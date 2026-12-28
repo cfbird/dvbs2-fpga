@@ -9,8 +9,9 @@ k = -(-F // len(P)); S = {p: frames(p, k) for p in P}; seq = [(p, i) for i in ra
 with tempfile.TemporaryDirectory(dir="/dev/shm") as d:
     channel(s, e, cfo=.01, ppm=30., pn=.0015).tofile(d + "/x"); r = subprocess.run([W + "sim_b210_soft", d + "/x", d + "/o", str(int(per * 100)), "25", d + "/ts", d + "/soft"], capture_output=True, text=True); print(r.stdout.strip(), r.stderr.strip())
     L = [l.split() for l in open(d + "/o")]; soft = open(d + "/soft", "rb").read(); best = None
-    for late, lag in ((a, b) for b in range(int(40 / per) + 2) for a in range(int(5361 / per) - 2, int(5361 / per) + int(40 / per) + 3)):      # the receiver looks at a header for 5361 clocks; samples that come meanwhile still get the old frequency.  At higher speeds the corrections in every frame also come a few samples later
-        subprocess.run([W + "model", d + "/x", d + "/m", f"deaf={int(5361 / per / 2)}", f"late={late}", f"lag={lag}"], check=True, capture_output=True); m = open(d + "/m.llr", "rb").read(); differ = sum(p != q for p, q in zip(soft, m)) + max(len(m) - len(soft), 0)
-        if best is None or differ < best[0]: best = differ, late, len(m), lag      # after the signal the receiver goes on for a while with noise, the model stops with the file
+    D = int(5361 / per / 2)      # the receiver looks at a header for 5361 clocks, D symbols; what comes meanwhile still gets the old frequency, as in the model, and a few samples more do.  At higher speeds the corrections in every frame also come a few samples later
+    for deaf, late, lag in ((c, a, b) for b in range(int(40 / per) + 2) for c in (D, max(D - 1, 0)) for a in range(int(40 / per) + 5)):
+        subprocess.run([W + "model", d + "/x", d + "/m", f"deaf={deaf}", f"late={late}", f"lag={lag}"], check=True, capture_output=True); m = open(d + "/m.llr", "rb").read(); differ = sum(p != q for p, q in zip(soft, m)) + max(len(m) - len(soft), 0)
+        if best is None or differ < best[0]: best = differ, 2 * deaf + late, len(m), lag      # after the signal the receiver goes on for a while with noise, the model stops with the file
 got = [bytes.fromhex(l[6]) for l in L if l[1] == "1" and l[2] == "1"]; right = sum(b in sent for b in got); print(f"PLS {sys.argv[1]}, {e} dB: {len(L)} frames, {len(got)} called right, {right} exactly as sent; {best[0]} of the model's {best[2]} soft bits are different (new frequency {best[1]} samples late, corrections {best[3]})")
 sys.exit(not got or right != len(got) or best[0] != 0 or not best[2])

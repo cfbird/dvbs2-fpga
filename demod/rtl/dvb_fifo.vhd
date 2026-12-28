@@ -15,7 +15,7 @@ architecture rtl of dvb_fifo is
   type ram_t is array (0 to DEPTH - 1) of std_logic_vector(17 downto 0); signal ram : ram_t := (others => (others => '0')); signal q, w, d : std_logic_vector(17 downto 0);
   signal wp, rp, fill : unsigned(AB downto 0); signal i, o : natural range 0 to 2; signal sr, qv, wv, we, pull, mv : std_logic; signal part : std_logic_vector(11 downto 0);
   type info_t is array (0 to 7) of std_logic_vector(6 downto 0); signal info : info_t := (others => (others => '0')); signal ip, op : unsigned(3 downto 0); signal h : std_logic_vector(6 downto 0); signal hv : std_logic; signal left : natural range 0 to 64800;
-  function length(c : unsigned(5 downto 0)) return natural is begin if BCH_CODES(to_integer(c) mod BCH_CODES'length).long_field then return 64800; else return 16200; end if; end;
+  function length(c : unsigned(5 downto 0)) return natural is variable i : natural := to_integer(c); begin for k in integer range 1 to 63 / BCH_CODES'length loop if i >= BCH_CODES'length then i := i - BCH_CODES'length; end if; end loop; if BCH_CODES(i).long_field then return 64800; else return 16200; end if; end;
 begin
   s_ready <= sr; m_valid <= mv; mv <= wv and hv; m_code <= unsigned(h(5 downto 0)); m_psk8 <= h(6);
   m_llr <= signed(w(17 downto 12)) when o = 0 else signed(w(11 downto 6)) when o = 1 else signed(w(5 downto 0));

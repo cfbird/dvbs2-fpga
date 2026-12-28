@@ -45,6 +45,8 @@ architecture rtl of bch_dec is
   type poss_t is array (0 to TM - 1) of natural range 0 to 8 * MAX_BCH_BYTES - 1;
   signal pos : poss_t; signal found, fixes, ptr : natural range 0 to TM + 1; signal bitno : natural range 0 to 8 * MAX_BCH_BYTES; signal v : gf_t; signal vv : std_logic; signal vb : natural range 0 to 8 * MAX_BCH_BYTES;
   signal d : std_logic_vector(7 downto 0); signal ok : std_logic;
+  function code_no(c : unsigned; m : positive) return natural is variable r : natural := to_integer(c); begin for i in 1 to 63 / m loop if r >= m then r := r - m; end if; end loop; return r; end;      -- c mod m for any 6-bit c
+  function wrap1(x : natural; m : positive) return natural is begin if x >= m then return x - m; else return x; end if; end;
 begin
   s_ready <= '1' when state = FILL else '0'; we <= '1' when state = FILL and s_valid = '1' else '0';
   wa_i <= wa when wa < MAX_BCH_BYTES else 0; ra_i <= ra when ra < MAX_BCH_BYTES else 0;
@@ -65,7 +67,7 @@ begin
     if rising_edge(clk) then
       mgo <= '0'; bv <= '0'; bv_d <= bv; bc_d <= bc; idle := mgo = '0' and mbusy = '0';
       case state is
-        when FILL => by <= 0; bc <= 0; if s_valid = '1' then if s_last = '1' then wa <= 0; ci <= to_integer(code) mod BCH_CODES'length; state <= LOOKUP; elsif wa < MAX_BCH_BYTES then wa <= wa + 1; end if; end if;
+        when FILL => by <= 0; bc <= 0; if s_valid = '1' then if s_last = '1' then wa <= 0; ci <= code_no(code, BCH_CODES'length); state <= LOOKUP; elsif wa < MAX_BCH_BYTES then wa <= wa + 1; end if; end if;
         when LOOKUP => cd <= BCH_CODES(ci); for k in sy'range loop sy(k) <= (others => '0'); end loop; found <= 0; fixes <= 0; ptr <= 0; bv <= '1'; state <= SYN;
         when SYN =>
           bv <= '1';
@@ -117,7 +119,7 @@ begin
         when O_ADDR => state <= O_READ;
         when O_READ => state <= O_LOAD;
         when O_LOAD => d <= q; state <= O_FIX;
-        when O_FIX => if ptr < fixes and pos(ptr mod TM) / 8 = by then d(7 - pos(ptr mod TM) mod 8) <= not d(7 - pos(ptr mod TM) mod 8); ptr <= ptr + 1; else state <= O_SEND; end if;
+        when O_FIX => if ptr < fixes and pos(wrap1(ptr, TM)) / 8 = by then d(7 - pos(wrap1(ptr, TM)) mod 8) <= not d(7 - pos(wrap1(ptr, TM)) mod 8); ptr <= ptr + 1; else state <= O_SEND; end if;
         when O_SEND => if m_ready = '1' then if by = cd.bytes_k - 1 then state <= FILL; by <= 0; else by <= by + 1; state <= O_ADDR; end if; end if;
       end case;
       if bv_d = '1' then for k in sy'range loop if k < cd.t then x := times_alpha(sy(k), 2 * k + 1, long); x(0) := x(0) xor q(7 - bc_d); sy(k) <= x; end if; end loop; end if;

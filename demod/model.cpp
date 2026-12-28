@@ -166,7 +166,8 @@ struct Tracker {
     // APSK payload amplitude & scale: pd (32u), nd (15u), p_pay (22u Q4), amp (11u), kq_pay (16u), E_ring[3] (20u)
     i64 pd = 0, nd = 0, p_pay = 0, amp = 0, kq_pay = 0, E_ring[3] = { 0, 0, 0 }; bool haveP = false; int pay_pls = -1;
     int fineage = 0; bool good = false, loud = false; i64 pw1 = 0; const int ND = 64, JD = ND + (int)par("jd", 51);     // a new frequency is used from symbol ND after a header on: that is JD symbols after the middle of the header, with the delay of the front end
-    int TU = (int)par("tu", 57), TC = (int)par("tc", 434), TL = (int)par("tl", 260), DEAF = (int)par("deaf", 0), LATE = (int)par("late", 0), LAG = (int)par("lag", 0), SHOW = (int)par("show", 0); i64 deaf = -1;      // deaf: symbols after a possible header in which the VHDL sees no other, because it is still looking at the first: 5361 clocks; late: samples that still get the old frequency for the same reason; lag: the same for the corrections in every frame, 1 at 42 clocks per symbol, 0 at 84; show=1: the numbers of every header, as the chip reports them
+    int TU = (int)par("tu", 57), TC = (int)par("tc", 434), TL = (int)par("tl", 260), DEAF = (int)par("deaf", 0), LATE = (int)par("late", 0), LAG = (int)par("lag", 0), SHOW = (int)par("show", 0);      // deaf: symbols after a possible header in which the header decoder is busy (5361 clocks); late: samples more that still get the old frequency; lag: the same for the corrections in every frame, 1 at 42 clocks per symbol, 0 at 84; show=1: the numbers of every header, as the chip reports them
+    bool h_busy = false, pend = false, v_busy = false; i64 h_done_n = 0, h_hstart = 0, pend_hstart = 0, pend_mag = 0, v_done_n = 0; Hdr h_res{};
     i32 fw = 0; bool openloop = false;
     i64 jump = 0; bool fresh = false;                                                // last change; no phase to go by at the beginning of this frame
     void nco(i64 df32, bool now = false) { jump = df32; fw = (i32)(fw - df32); if (now && !openloop) { fe->nextf = fw; fe->wait = LATE; if (!LATE) fe->fcw = fw; } }        // df32: 2^32 = one turn per SAMPLE
@@ -287,40 +288,71 @@ struct Tracker {
         if (ok) { SM -= SM >> 2; RS -= RS >> 2; nk -= nk >> 2; level({ h.z.re >> 2, h.z.im >> 2 }, h.pw, true); setk(); if (md.bps >= 4 && haveP && pay_pls == md.pls) setpay(); if (SHOW) printf("header: power %ld likeness %ld frequency %06x scale %ld\n", (long)h.pw, (long)(h.m2 >> 12), (unsigned)(fw >> 8) & 0xFFFFFF, (long)(md.bps >= 4 ? kq_pay : kq)); } ps[0] = ps[1] = ps[2] = { 0, 0 }; pp = 0; pd = 0; nd = 0;
         pos = 90; if (!md.pilots) np_begin(a0); }
     void thirds(const Hdr& h) { i64 a = h.s1.re >> 3, b = h.s1.im >> 3, c = h.s3.re >> 3, d = h.s3.im >> 3; ph13.re += c * a + d * b; ph13.im += d * a - c * b; }
+    void frame_symbol(C r) {
+        int p = pos++; int dn = g.next(); int k = p - 90;
+        if (!md.pilots && md.code >= 0) np_symbol(r, k);
+        bool in_pil = md.pilots && k % 1476 >= 1440 && k / 1476 < md.pilots;
+        if (!in_pil && md.bps >= 4) { pd += r.re * r.re + r.im * r.im; nd++; }
+        if (in_pil) {
+            int j = k % 1476 - 1440; C v = unscramble(r, dn); ps[j / 12].re += v.re; ps[j / 12].im += v.im; pp += r.re * r.re + r.im * r.im;
+            if (j == 35) {
+                C z = { ps[0].re + ps[1].re + ps[2].re, ps[0].im + ps[1].im + ps[2].im }; pp13.re += ps[2].re * ps[0].re + ps[2].im * ps[0].im; pp13.im += ps[2].im * ps[0].re - ps[2].re * ps[0].im;
+                int b = k / 1476; if (b) { cp.re += z.re * zl.re + z.im * zl.im; cp.im += z.im * zl.re - z.re * zl.im; } else cp = { 0, 0 }; zl = z;
+                if (good && b == 0 && md.bps >= 4 && (!haveP || pay_pls != md.pls) && nd > 0) { p_pay = (pd << 4) / nd; haveP = true; pay_pls = md.pls; setpay(); }
+                known(angle(z), 2 * p - 35, h0 + 90 + b * 1476, 1440); for (int i = 0; i < 36; i++) gr.next();
+                level(z, pp, false); ps[0] = ps[1] = ps[2] = { 0, 0 }; pp = 0;
+            }
+        }
+    }
+    void rest() { if (good && !out.empty()) fwrite(out.data(), 1, out.size(), fl); }      // at the end of the file: the soft bits of a frame that is not finished, as the VHDL has sent them
+    void start_search(i64 hs) {
+        triggers++; C w[90]; for (int k = 0; k < 90; k++) w[k] = ring[(hs + k) & 2047];
+        h_res = header(w, true); h_hstart = hs; h_done_n = n + DEAF; h_busy = true;
+    }
+    void accept_search() {
+        Hdr& h = h_res; accepted++; i64 f20 = (2 * (h.bin - 9) + 1) * BINSTEP / 2; nco(f20 << 11, true);
+        SM = RS = nk = 0; haveP = false; pay_pls = -1; ph13 = pp13 = { 0, 0 }; seen = 0; fineage = 0; good = false; np_clear(); doubt = 0; thirds(h); jump = 0; pw1 = h.pw;
+        begin(h, h_hstart); fresh = true; st = VERIFY; miss = 0; pend = false; v_busy = false;
+        for (i64 idx = h_hstart + 90; idx < n; idx++) frame_symbol(ring[idx & 2047]);
+    }
     void symbol(C y12) {
         C r = { clampi(rsh(y12.re, 3), 255), clampi(rsh(y12.im, 3), 255) }; ring[n & 2047] = r; sy.symbol(r); n++; if (fy) { bool o = sy.over(TU); fprintf(fy, "%ld %ld %ld %ld %d\n", (long)r.re, (long)r.im, (long)sy.mag, (long)sy.ps, o); }
+        bool trig = n > 90 && sy.over(TU);
         if (st == SEARCH) {
-            if (n > 90 && n > deaf && sy.over(TU)) {
-                deaf = n + DEAF; triggers++; C w[90]; for (int k = 0; k < 90; k++) w[k] = ring[(n - 90 + k) & 2047]; Hdr h = header(w, true);
-                if (h.m2 > h.pw * TC && MODES[h.pls].len) { accepted++; i64 f20 = (2 * (h.bin - 9) + 1) * BINSTEP / 2; nco(f20 << 11, true); SM = RS = nk = 0; haveP = false; pay_pls = -1; ph13 = pp13 = { 0, 0 }; seen = 0; fineage = 0; good = false; np_clear(); doubt = 0; thirds(h); jump = 0; pw1 = h.pw; begin(h, n - 90); fresh = true; st = VERIFY; miss = 0; }
+            if (h_busy && n > h_done_n) {
+                h_busy = false;
+                if (h_res.m2 > h_res.pw * TC && MODES[h_res.pls].len) { accept_search(); return; }
             }
-            return;
-        }
-        if (n - h0 == 90 + ND && !openloop && fe->wait < 0) { fe->nextf = fw; fe->wait = LAG; if (!LAG) fe->fcw = fw; }
-        if (n - 1 - h0 < md.len) {                                  // inside the frame
-            int p = pos++; int dn = g.next(); int k = p - 90;
-            if (!md.pilots && md.code >= 0) np_symbol(r, k);
-            bool in_pil = md.pilots && k % 1476 >= 1440 && k / 1476 < md.pilots;
-            if (!in_pil && md.bps >= 4) { pd += r.re * r.re + r.im * r.im; nd++; }
-            if (in_pil) {
-                int j = k % 1476 - 1440; C v = unscramble(r, dn); ps[j / 12].re += v.re; ps[j / 12].im += v.im; pp += r.re * r.re + r.im * r.im;
-                if (j == 35) {
-                    C z = { ps[0].re + ps[1].re + ps[2].re, ps[0].im + ps[1].im + ps[2].im }; pp13.re += ps[2].re * ps[0].re + ps[2].im * ps[0].im; pp13.im += ps[2].im * ps[0].re - ps[2].re * ps[0].im;
-                    int b = k / 1476; if (b) { cp.re += z.re * zl.re + z.im * zl.im; cp.im += z.im * zl.re - z.re * zl.im; } else cp = { 0, 0 }; zl = z;
-                    if (good && b == 0 && md.bps >= 4 && (!haveP || pay_pls != md.pls) && nd > 0) { p_pay = (pd << 4) / nd; haveP = true; pay_pls = md.pls; setpay(); }
-                    known(angle(z), 2 * p - 35, h0 + 90 + b * 1476, 1440); for (int i = 0; i < 36; i++) gr.next();
-                    level(z, pp, false); ps[0] = ps[1] = ps[2] = { 0, 0 }; pp = 0;
+            if (!h_busy) {
+                bool use_p = pend && (n - pend_hstart < 1024) && (!trig || sy.mag <= pend_mag);
+                if (use_p) { i64 hs = pend_hstart; pend = trig; if (trig) { pend_hstart = n - 90; pend_mag = sy.mag; } start_search(hs); }
+                else if (trig) { pend = false; start_search(n - 90); }
+                if (h_busy && DEAF == 0) {
+                    h_busy = false;
+                    if (h_res.m2 > h_res.pw * TC && MODES[h_res.pls].len) { accept_search(); return; }
                 }
-            }
+            } else if (trig && (!pend || sy.mag > pend_mag)) { pend = true; pend_hstart = n - 90; pend_mag = sy.mag; }
             return;
         }
+        if (st == VERIFY && v_busy) {
+            if (n > v_done_n) {
+                v_busy = false; st = SEARCH; h_busy = false;
+                bool use_p = pend && (n - pend_hstart < 1024) && (!trig || sy.mag <= pend_mag);
+                if (use_p) { i64 hs = pend_hstart; pend = trig; if (trig) { pend_hstart = n - 90; pend_mag = sy.mag; } start_search(hs); }
+                else if (trig) { pend = false; start_search(n - 90); }
+            } else if (trig && (!pend || sy.mag > pend_mag)) { pend = true; pend_hstart = n - 90; pend_mag = sy.mag; }
+            return;
+        }
+        if (st == VERIFY && n - h0 >= md.len && trig && (!pend || sy.mag > pend_mag)) { pend = true; pend_hstart = n - 90; pend_mag = sy.mag; }
+        if (n - h0 == 90 + ND && !openloop && fe->wait < 0) { fe->nextf = fw; fe->wait = LAG; if (!LAG) fe->fcw = fw; }
+        if (n - 1 - h0 < md.len) { frame_symbol(r); return; }
         if (n - h0 == md.len + 90) {                                // the next header should be complete now
             C w[90]; for (int k = 0; k < 90; k++) w[k] = ring[(n - 90 + k) & 2047]; Hdr h = header(w, false); bool ok = h.m2 > h.pw * TL && MODES[h.pls].len;
             if (fd) fprintf(stderr, "header at %ld: pls %d metric %.1f\n", (long)(n - 90), h.pls, 20. * h.m2 / (h.pw * 434.));
-            if (st == VERIFY) { if (ok) { st = LOCKED; locks++; loud = pw1 > 2 * h.pw && !par("noloud", 0); if (loud) { SM = RS = nk = 0; ph13 = { 0, 0 }; } }      // the first header of a burst came before the level control had settled: all averages begin with the second
-                 else { st = SEARCH; return; } }
+            if (st == VERIFY) { if (ok) { st = LOCKED; locks++; pend = false; loud = pw1 > 2 * h.pw && !par("noloud", 0); if (loud) { SM = RS = nk = 0; ph13 = { 0, 0 }; } }      // the first header of a burst came before the level control had settled: all averages begin with the second
+                 else { int dv = (DEAF * 409) / 5361; if (dv > 0) { v_busy = true; v_done_n = n + dv; } else { st = SEARCH; h_busy = false; } return; } }
             endframe(h, ok);
-            if (ok) miss = 0; else { h.pls = md.pls; h.ang = onward; if (++miss >= 5) { st = SEARCH; return; } }
+            if (ok) miss = 0; else { h.pls = md.pls; h.ang = onward; if (++miss >= 5) { st = SEARCH; h_busy = false; pend = false; return; } }
             begin(h, n - 90, ok); loud = false;
         }
     }
@@ -332,7 +364,7 @@ int main(int ac, char** av) {
     FILE* f = fopen(av[1], "rb"); if (!f) return 1; std::string o = av[2]; Front fe; Tracker t; t.fe = &fe; t.fl = fopen((o + ".llr").c_str(), "wb"); t.ff = fopen((o + ".frames").c_str(), "w"); if (par("dump", 0)) { t.fd = fopen((o + ".points").c_str(), "w"); t.fy = fopen((o + ".sync").c_str(), "w"); fh = fopen((o + ".headers").c_str(), "w"); }
     FILE* fs = par("dump", 0) ? fopen((o + ".symbols").c_str(), "w") : nullptr; int16_t b[2 * 4096]; size_t k; fe.fcw = t.fw = (i32)par("fcw", 0);
     if (par("open", 0)) {                                         // IN has symbols, not samples; nothing is fed back
-        t.openloop = true; t.fw = 0; while (fread(b, 4, 1, f) == 1) t.symbol({ b[0], b[1] }); printf("%ld triggers, %ld accepted, %ld locked, %ld frames, frequency word %d, %s\n", (long)t.triggers, (long)t.accepted, (long)t.locks, (long)t.frames, t.fw, t.st == 2 ? "locked" : "searching"); return 0; } i64 ns = 0, e2 = 0;
+        t.openloop = true; t.fw = 0; while (fread(b, 4, 1, f) == 1) t.symbol({ b[0], b[1] }); t.rest(); printf("%ld triggers, %ld accepted, %ld locked, %ld frames, frequency word %d, %s\n", (long)t.triggers, (long)t.accepted, (long)t.locks, (long)t.frames, t.fw, t.st == 2 ? "locked" : "searching"); return 0; } i64 ns = 0, e2 = 0;
     while ((k = fread(b, 4, 4096, f))) for (size_t i = 0; i < k; i++) { fe.sample({ b[2 * i], b[2 * i + 1] }, [&](C y) { if (fs) fprintf(fs, "%ld %ld\n", (long)y.re, (long)y.im); ns++; e2 += llabs(fe.lasterr); t.symbol(y); }); }
-    printf("%ld symbols, %ld triggers, %ld headers accepted, %ld times locked, %ld frames out, now %s, frequency %.6f per symbol, rate %+.1f ppm\n", (long)ns, (long)t.triggers, (long)t.accepted, (long)t.locks, (long)t.frames, t.st == 2 ? "locked" : "searching", -2. * fe.fcw / 4294967296., -(fe.tint / 4096.) / 16.777216);
+    t.rest(); printf("%ld symbols, %ld triggers, %ld headers accepted, %ld times locked, %ld frames out, now %s, frequency %.6f per symbol, rate %+.1f ppm\n", (long)ns, (long)t.triggers, (long)t.accepted, (long)t.locks, (long)t.frames, t.st == 2 ? "locked" : "searching", -2. * fe.fcw / 4294967296., -(fe.tint / 4096.) / 16.777216);
 }

@@ -22,13 +22,13 @@ elif sys.argv[1] == "restart":
     x = x.reshape(-1, 2)[len(x) // 28 // 2:]; x = x[:len(x) // 1000 * 1000]; noise = lambda: np.rint(g.standard_normal((25000, 2)) * r).clip(-32768, 32767).astype(np.int16); np.concatenate([x, noise(), x, noise(), x, noise(), x, noise(), noise()[:2000]]).tofile(sys.argv[2])
     print(f"dvb_b210_rx IMAGE test {sys.argv[2]} OUT.ts {len(x) + 25000}      # load another image first: only then is the first of the four a fresh start")
 elif sys.argv[1] == "numbers":
-    import shutil, subprocess, tempfile; chip = [l.strip() for l in open(sys.argv[3]) if l.startswith("header: ")]; best = (-1, 0, 0)
+    import shutil, subprocess, tempfile; chip = [l.strip() for l in open(sys.argv[3]) if l.startswith("header: ")]; best = (-1, 0, 0, 0)
     d = tempfile.mkdtemp(dir="/dev/shm")
-    for late in range(5):      # how many samples still get the old frequency depends on how fast the samples come over USB
-        r = subprocess.run([os.path.dirname(os.path.abspath(__file__)) + "/../../decoder/work/model", sys.argv[2], d + "/o", "show=1", "deaf=2", f"late={late}"], capture_output=True, text=True).stdout; m = [l for l in r.splitlines() if l.startswith("header: ")][1:]      # the chip counts from the second header on
-        k = next((i for i in range(min(len(m), len(chip))) if m[i] != chip[i]), min(len(m), len(chip))); best = max(best, (k, late, len(m)))
+    for deaf, late in ((a, b) for a in range(3) for b in range(5)):      # how many symbols the search takes (deaf) and how many samples more get the old frequency (late) depends on how fast the samples come over USB
+        r = subprocess.run([os.path.dirname(os.path.abspath(__file__)) + "/../../decoder/work/model", sys.argv[2], d + "/o", "show=1", f"deaf={deaf}", f"late={late}"], capture_output=True, text=True).stdout; m = [l for l in r.splitlines() if l.startswith("header: ")][1:]      # the chip counts from the second header on
+        k = next((i for i in range(min(len(m), len(chip))) if m[i] != chip[i]), min(len(m), len(chip))); best = max(best, (k, -deaf, -late, len(m)))
     shutil.rmtree(d)
-    k, late, n = best; print(f"{k} of {n} headers with the same numbers in chip and model (frequency {late} samples late)" + ("" if k >= n else f"; first difference:\n  chip  {chip[k] if k < len(chip) else '-'}")); sys.exit(k < n or not n)
+    k, deaf, late, n = best; print(f"{k} of {n} headers with the same numbers in chip and model (frequency {-2 * deaf - late} samples late)" + ("" if k >= n else f"; first difference:\n  chip  {chip[k] if k < len(chip) else '-'}")); sys.exit(k < n or not n)
 else:
     t = open(sys.argv[2], "rb").read(); n = len(t) // 188; want = {p: i for i, p in enumerate(packets(4000))}; got = [want.get(t[j * 188 + 1:j * 188 + 188], -1) for j in range(n)]
     print(f"{n} packets, {sum(g >= 0 for g in got)} exactly as sent"); sys.exit(not n or min(got) < 0)
