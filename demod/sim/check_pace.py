@@ -19,6 +19,7 @@ def one(j):
     n = min(len(a), len(b)); diff = int((a[:n] != b[:n]).sum()); bad = diff > 0 or len(a) != len(b) or len(a) == 0 or " 0 frame marks" not in v or "LOST" in v
     return bad, f"PLS {pls}, {e} dB, {pace} clocks per symbol, zeros at {zeros or 'no place'}: {'DIFFERENT' if bad else 'same'}: {len(a)} soft bits, {len(b)} from VHDL, {diff} different"
 J = [(p, F, e, c, z) for p, F, e in ((18, 14, 6), (6, 14, 0), (142, 6, 9), (66, 14, 12), (19, 14, 10), (143, 6, 9)) for c in (41, 64) for z in ((), (1,), (1, 2, 3, 16, 32, 64), (127, 128), (128, 129))]
+J += [(p, F, e, c, z) for p, F, e in ((19, 14, 10), (7, 14, 0), (143, 6, 9), (79, 10, 12), (99, 10, 14.5), (97, 5, 14.5)) for c in (20, 16) for z in ((), (1, 2, 3, 16, 32, 64))]
 for p, F, e, _, _ in J: frames(p, F)
 with ThreadPoolExecutor(8) as ex: Q = list(ex.map(one, J))
 for _, t in Q: print(t)

@@ -8,10 +8,13 @@ package dvb_types is
     phase : unsigned(31 downto 0);                                -- phase of the first symbol, 2**32 = one turn
     slope : signed(27 downto 0);                                  -- and how much it grows per symbol
     scale : unsigned(15 downto 0);                                -- soft bit steps per unit of the turned symbol, * 2**14
+    amp   : unsigned(10 downto 0);                                -- payload amplitude for APSK, 0..2047
     code  : unsigned(5 downto 0);                                 -- number of the FEC code
-    psk8, first, last, skip : std_logic;                          -- 8PSK (or QPSK); first and last run of the frame; 36 pilots before it
+    bps   : unsigned(2 downto 0);                                 -- bits per symbol, 2..5
+    ring  : unsigned(3 downto 0);                                 -- APSK ring set, 0..10
+    first, last, skip : std_logic;                                -- first and last run of the frame; 36 pilots before it
   end record;
-  constant NO_JOB : job_t := ((others => '0'), (others => '0'), (others => '0'), (others => '0'), (others => '0'), (others => '0'), '0', '0', '0', '0');
+  constant NO_JOB : job_t := ((others => '0'), (others => '0'), (others => '0'), (others => '0'), (others => '0'), (others => '0'), (others => '0'), (others => '0'), (others => '0'), '0', '0', '0');
   type cpx9_t is record re, im : signed(8 downto 0); end record;
   function unscramble(r : cpx9_t; n : std_logic_vector(1 downto 0)) return cpx9_t;    -- r * (-j) ** n, limited
 end package;

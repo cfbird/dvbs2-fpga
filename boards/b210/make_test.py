@@ -3,6 +3,7 @@
 """Samples for the test mode of dvb_b210_rx, and the check of what came out.
   make_test.py make FILE.i16 [PLS,PLS.. ES/N0 FRAMES]      default: 19,18,143,142 at 11 dB, 12 frames
   make_test.py restart FILE.i16 [PLS ES/N0]                the same piece of signal four times, with noise after each: for the RESTART option; the number of right frames must be the same each time
+  make_test.py bursts FILE.i16 [PLS ES/N0 FRAMES GAP]      three bursts out of silence; GAP: symbols of silence before each and at the end
   make_test.py check FILE.ts                               are the packets exactly those that were sent?
   make_test.py numbers FILE.i16 LOG                        LOG: what dvb_b210_rx test FILE.i16 printed.  Are power, likeness, frequency and scale of the headers exactly those of the model?  FILE must be a signal without a restart and without lost headers; needs decoder/work/model"""
 import os, sys; import numpy as np
@@ -12,6 +13,9 @@ if sys.argv[1] == "make":
     from signals import frames, channel
     P = [int(v) for v in (sys.argv[3] if len(sys.argv) > 3 else "19,18,143,142").split(",")]; e = float(sys.argv[4]) if len(sys.argv) > 4 else 11.; F = int(sys.argv[5]) if len(sys.argv) > 5 else 12
     k = -(-F // len(P)); S = {p: frames(p, k) for p in P}; s = np.concatenate([S[p][0][i] for i in range(k) for p in P][:F]); x = channel(s, e, cfo=.01, ppm=30., pn=.0015); x.tofile(sys.argv[2]); print(os.path.getsize(sys.argv[2]) // 4, "samples")
+elif sys.argv[1] == "bursts":
+    from signals import frames, channel
+    v = sys.argv[3:] + ["99", "14", "10", "60000"][len(sys.argv) - 3:]; gap = np.zeros(int(v[3])); x = channel(np.concatenate([gap] + [np.concatenate(list(frames(int(v[0]), int(v[2]))[0]) + [gap]) for _ in range(3)]), float(v[1]), cfo=.0015, ppm=20., pn=.0015, seed=5); x.tofile(sys.argv[2]); print(len(x) // 2, "samples")
 elif sys.argv[1] == "restart":
     from signals import frames, channel
     p = int(sys.argv[3]) if len(sys.argv) > 3 else 6; e = float(sys.argv[4]) if len(sys.argv) > 4 else 14.; s = frames(p, 14)[0].ravel(); x = channel(s, e, cfo=.01, ppm=20., pn=.0015, seed=p); g = np.random.default_rng(3); r = np.sqrt((x.astype(float) ** 2).mean())

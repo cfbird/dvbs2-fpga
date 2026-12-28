@@ -12,5 +12,5 @@ read_verilog top.v
 hierarchy -top $top
 write_cxxrtl -g0 top.cc
 E
-$Y -q run.ys; inc=$($Y-config --datdir 2>/dev/null || true); [ -d "$inc/include/backends/cxxrtl/runtime" ] || inc=$(dirname "$(find / -path '*backends/cxxrtl/runtime/cxxrtl/cxxrtl.h' 2>/dev/null | head -1)")/../../../../..
+$Y -q run.ys; inc=$($Y-config --datdir 2>/dev/null || true); [ -d "$inc/include/backends/cxxrtl/runtime" ] || inc=$(ls -d "$(dirname "$Y")"/../lib/python*/site-packages/yowasp_yosys/share 2>/dev/null | head -1); [ -d "$inc/include/backends/cxxrtl/runtime" ] || inc=$(dirname "$(find / -path /proc -prune -o -path '*backends/cxxrtl/runtime/cxxrtl/cxxrtl.h' -print 2>/dev/null | head -1)")/../../../../..
 ${CXX:-g++} -std=c++17 ${OPT:--O3} -march=native -w -I"$w" -I"$inc/include/backends/cxxrtl/runtime" -o "$out" "$drv"

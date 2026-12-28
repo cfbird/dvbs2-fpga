@@ -26,6 +26,8 @@ entity dvb_blind is
     o_last    : out std_logic;                                    -- last one of the flush
     rest      : out std_logic;                                    -- nothing to do until the next symbol
     done      : out std_logic;                                    -- all symbols of the frame have been worked in
+    abort     : in  std_logic;                                    -- stop this frame immediately (symbol memory overran)
+    over      : out std_logic;                                    -- symbol memory is about to overwrite pos
     flush     : in  std_logic; corr : in signed(24 downto 0);     -- then: put out the last 12 blocks; corr: what the next header says
     phase     : out signed(31 downto 0);                          -- of the loop, 2**24 = one turn, with whole turns
     agree     : out signed(29 downto 0);                          -- how much the symbols of the frame pointed where the loop was before they came; noise alone: about 0
@@ -55,6 +57,7 @@ architecture rtl of dvb_blind is
   function lim16(x : signed(27 downto 0)) return signed is variable t : signed(27 downto 0); begin t := shift_right(x, 6); if t > 32767 then return to_signed(32767, 16); elsif t < -32768 then return to_signed(-32768, 16); else return t(15 downto 0); end if; end;
 begin
   phase <= ph; pieces <= np; weight <= wq; agree <= ag; sum <= s_sum; best <= s_best; bin <= s_bin; o_valid <= ov; o_last <= lastone;
+  over <= '1' when ast /= A_IDLE and ast /= A_PRE and gap(16) = '0' and gap >= 2040 else '0';
   ------------------------------------------------------------ symbols one by one: angle, times M, weight
   rd <= '1' when ast = A_ASK and avail = '1' else '0'; rd_addr <= pos(10 downto 0);
   v_start <= '1' when ast = A_Q else '0'; v_re <= shift_left(resize(q.re, 18), 8); v_im <= shift_left(resize(q.im, 18), 8);
@@ -81,7 +84,7 @@ begin
         when A_TURN => if rq_a = '1' then g_b0 <= f_b0; g_b1 <= f_b1; g_s0 <= f_s0; g_s1 <= f_s1; g_j <= f_j; g_bank <= f_bank; g_head <= f_head; k <= k + 1; pos <= pos + 1; pre <= "00"; if a_last = '1' then ast <= A_IDLE; else ast <= A_PRE; end if; end if;
       end case;
       if start = '1' then ast <= A_PRE; pre <= "00"; pos <= first; k <= (others => '0'); end if;
-      if rst = '1' then ast <= A_IDLE; settle <= (others => '0'); end if;
+      if rst = '1' or abort = '1' then ast <= A_IDLE; settle <= (others => '0'); g_b1 <= '0'; g_s1 <= '0'; pos <= (others => '0'); gap <= (others => '0'); end if;
     end if;
   end process;
   ------------------------------------------------------------ the rotator and who may use it
@@ -106,7 +109,7 @@ begin
       end if;
       if e_blk = '1' then br <= vr; bi <= vi; full <= '1'; elsif lst = L_S4 then full <= '0'; end if;
       if e_sub = '1' then va(to_integer(g_bank & g_j)) <= std_logic_vector(wr) & std_logic_vector(wi); e_bank <= g_bank; e_head <= g_head; if g_j = 63 then e_go <= '1'; end if; end if;      -- e_: one clock later g_ may belong to the next symbol
-      if rst = '1' or start = '1' then full <= '0'; e_blk <= '0'; e_sub <= '0'; end if;
+      if rst = '1' or start = '1' or abort = '1' then full <= '0'; e_blk <= '0'; e_sub <= '0'; e_go <= '0'; end if;
     end if;
   end process;
   ------------------------------------------------------------ loop, and smoother over the blocks behind
@@ -133,7 +136,7 @@ begin
         when L_ACK => if o_next = '1' then ov <= '0'; acc <= acc0; b <= b + 1; if fl = '1' and lastone = '0' then lst <= L_SUM; else lst <= L_IDLE; end if; end if;
       end case;
       if start = '1' then lst <= L_IDLE; ov <= '0'; blk <= (others => '0'); ag <= (others => '0'); df <= (others => '0'); ph <= signed(resize(ang & x"00", 32)); end if;
-      if rst = '1' then lst <= L_IDLE; ov <= '0'; fl <= '0'; end if;
+      if rst = '1' or abort = '1' then lst <= L_IDLE; ov <= '0'; fl <= '0'; end if;
     end if;
   end process;
   ------------------------------------------------------------ search: 75 frequencies over the last piece; its parts are in one half of va while the other half fills
@@ -177,6 +180,7 @@ begin
       end case;
       if e_go = '1' then s_run <= '1'; s_busy <= '1'; s_bank <= e_bank; head <= e_head; zero <= '0'; if np = 0 then zero <= '1'; end if; sj <= (others => '0'); oj <= (others => '0'); sb <= (others => '0'); ob <= (others => '0'); sa <= (others => '0'); inc <= to_unsigned(18944, 16); s_sum <= (others => '0'); end if;
       if clear = '1' then np <= (others => '0'); wq <= (others => '0'); wr3 <= 2; end if;
+      if abort = '1' then s_run <= '0'; s_busy <= '0'; sq_v <= '0'; mc <= 0; u_end <= '0'; end if;
       if rst = '1' then s_run <= '0'; s_busy <= '0'; sq_v <= '0'; mc <= 0; np <= (others => '0'); wq <= (others => '0'); wr3 <= 2; u_end <= '0'; end if;
     end if;
   end process;

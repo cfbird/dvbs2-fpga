@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CERN-OHL-W-2.0
-// Reads the 32-bit words of dvb_rx_b210.vhd: baseband frames, their results, readings; and takes the transport stream packets out of the frames.  Used by the host program and by the simulation.
+// Reads the 32-bit words of dvb_rx_b210.vhd (baseband frames, their results, readings) and of dvb_soft_b210.vhd (soft bits, which it decodes here); and takes the transport stream packets out of the frames.  Used by the host program and by the simulation.
 #pragma once
+#include "../../decoder/soft_fec.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -8,9 +9,15 @@
 struct Words {
     struct Frame { std::vector<uint8_t> bytes; bool ok, header_ok; int fixed, passes, code, number; };
     std::function<void(const Frame&)> frame; uint32_t reading[16] = {}; long cut = 0, frames = 0; std::vector<uint8_t> b; bool whole = false, ended = false; uint32_t number = 0;
-    void gap() { if (whole) cut++; whole = false; }              // words have been lost: the rest of this frame is of no use
+    SoftFec fec; std::vector<int8_t> soft; int most_passes = 25, code = 0, bits = 0; uint32_t next = 0; bool open = false; std::function<void(int, int, const std::vector<int8_t>&)> heard;      // heard: every whole frame of soft bits before it is decoded
+    void gap() { if (whole || open) cut++; whole = open = false; }              // words have been lost: the rest of this frame is of no use
     void word(uint32_t w) {
-        if (w >> 28 == 4) reading[(w >> 24) & 15] = w & 0xFFFFFF;
+        if (w >> 31) {
+            if (!open) return; if ((w >> 24 & 127) != next) { gap(); return; } next = (next + 1) & 127; for (int s = 18; s >= 0; s -= 6) soft.push_back(int8_t((w >> s & 63) << 2) >> 2);
+            if (int(soft.size()) == SOFT_CODES[code].n) { open = false; frames++; if (heard) heard(code, bits, soft); SoftFec::Result r = fec.decode(code, bits, soft, most_passes); if (frame) frame({ r.bytes, r.ok, r.header_ok, r.fixed, r.passes, code, int(number) }); }
+        }
+        else if (w >> 28 == 3) { gap(); code = w & 63; bits = w >> 25 & 7; if (code >= SoftFec::CODES || bits < 2 || bits > 5) return; open = true; soft.clear(); next = w >> 8 & 127; number = w >> 16 & 255; }
+        else if (w >> 28 == 4) reading[(w >> 24) & 15] = w & 0xFFFFFF;
         else if (w >> 28 == 1) { if (w >> 27 & 1) { gap(); b.clear(); whole = true; ended = false; number = w >> 16 & 255; } else if (whole && (w >> 16 & 255) != number) gap(); if (whole) { b.push_back(w >> 8 & 255); if (w >> 25 & 1) b.push_back(w & 255); ended = w >> 26 & 1; } }
         else if (w >> 28 == 2 && whole) { if (ended && (w & 255) == number) { frames++; if (frame) frame({ b, bool(w >> 27 & 1), bool(w >> 26 & 1), int(w >> 22 & 15), int(w >> 16 & 63), int(w >> 8 & 63), int(w & 255) }); } else cut++; whole = false; }
     }

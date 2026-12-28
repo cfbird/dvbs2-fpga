@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: CERN-OHL-W-2.0
-// DVB-S2 / S2X demodulator for QPSK and 8PSK, integers only: the exact model of the VHDL in rtl/.
+// DVB-S2 / S2X demodulator for QPSK, 8PSK, 16APSK and 32APSK, integers only: the exact model of the VHDL in rtl/.
 //   model IN OUT [key=value ..]     IN: 16-bit I/Q pairs, 2 samples per symbol.  OUT.llr, OUT.frames; dump=1: also what goes between the blocks
 // Chain: carrier NCO -> matched filter and resampler -> level control -> symbol timing -> frame search -> header decoder -> pilots -> phase -> soft bits
 #include <cstdio>
@@ -119,12 +119,40 @@ static C unscramble(C r, int n) { switch (n) { case 0: return r; case 1: return 
 
 // ---------------------------------------------------------------- soft bits
 static i64 sat6(i64 x) { return x > 31 ? 31 : x < -31 ? -31 : x; }
-static void demap(C y, int bps, i64 kq, i64* q) {                    // y: 13 bits, already turned (8PSK: by another -22.5 degrees); kq: steps * 2^14
+// Bit-by-bit restoring integer square root: round(sqrt(x)) for x < 2^(2*W).  W=13: 13 clocks, zero multipliers.
+static i64 isqrt_bits(i64 x, int W) {
+    i64 q = 0, rem = 0;                                         // q: W-bit unsigned, rem: (W+2)-bit unsigned
+    for (int i = W - 1; i >= 0; i--) {
+        rem = (rem << 2) | ((x >> (2 * i)) & 3);
+        i64 trial = (q << 2) | 1;                               // (W+2)-bit unsigned
+        if (rem >= trial) { rem -= trial; q = (q << 1) | 1; } else q <<= 1;
+    }
+    if (rem > q && q < (1ll << W) - 1) q++;
+    return q;
+}
+static void demap(C y, const Mode& md, i64 kq, const i64* E_ring, i64* q) {     // y: 13 bits, already turned (8PSK: by another -22.5 degrees); kq: steps * 2^14
     auto S = [&](i64 v) { return sat6(rsh(v * kq, 14)); };
-    if (bps == 2) { q[0] = S(y.re); q[1] = S(y.im); return; }
-    i64 u = llabs(y.re), v = llabs(y.im); i64 b0 = (392 * (u - v)) >> 10, b1, b2;
-    b1 = u < v ? (554 * u) >> 10 : (946 * u - 392 * v) >> 10; b2 = v < u ? (554 * v) >> 10 : (946 * v - 392 * u) >> 10;
-    q[0] = S(b0); q[1] = S(y.re < 0 ? -b1 : b1); q[2] = S(y.im < 0 ? -b2 : b2);
+    if (md.bps == 2) { q[0] = S(y.re); q[1] = S(y.im); return; }
+    if (md.bps == 3) {
+        i64 u = llabs(y.re), v = llabs(y.im); i64 b0 = (392 * (u - v)) >> 10, b1, b2;
+        b1 = u < v ? (554 * u) >> 10 : (946 * u - 392 * v) >> 10; b2 = v < u ? (554 * v) >> 10 : (946 * v - 392 * u) >> 10;
+        q[0] = S(b0); q[1] = S(y.re < 0 ? -b1 : b1); q[2] = S(y.im < 0 ? -b2 : b2); return;
+    }
+    // Exact 2D max-log over antipodal pairs: M(i) = rsh(y.re*cx + y.im*cy - E_ring[r], 9), M(i^mask) = rsh(-p - E_ring[r], 9)
+    i64 m0[5], m1[5]; for (int b = 0; b < md.bps; b++) m0[b] = m1[b] = -16384;     // 15-bit signed
+    int np = 1 << (md.bps - 1);                                 // 8 pairs for 16APSK, 16 pairs for 32APSK
+    for (int k = 0; k < np; k++) {
+        const ApskPair& P = APSK_P[md.ring][k];
+        i64 p = y.re * P.cx + y.im * P.cy;                      // 23-bit signed (13b * 10b + 13b * 10b)
+        i64 er = E_ring[P.ring];                                // 20-bit unsigned (9b * 11b)
+        i64 M0 = rsh(p - er, 9), M1 = rsh(-p - er, 9);          // 15-bit signed (from 24-bit signed)
+        for (int b = 0; b < md.bps; b++) {
+            int sh = md.bps - 1 - b;
+            if ((P.i0 >> sh) & 1) { if (M0 > m1[b]) m1[b] = M0; } else { if (M0 > m0[b]) m0[b] = M0; }
+            if ((P.i1 >> sh) & 1) { if (M1 > m1[b]) m1[b] = M1; } else { if (M1 > m0[b]) m0[b] = M1; }
+        }
+    }
+    for (int b = 0; b < md.bps; b++) q[b] = S(clampi(m0[b] - m1[b], 8191));        // diff: 14-bit signed -> 31-bit product -> 6-bit LLR
 }
 
 // ---------------------------------------------------------------- everything behind the symbols
@@ -134,21 +162,35 @@ struct Tracker {
     Mode md{}, cur{}; Gold g; int pos = 0;                                          // position in the frame being received
     // pilots
     C ps[3]; i64 pp = 0; C ph13{0, 0}, pp13{0, 0}; int seen = 0;                    // products of thirds: header, pilots
-    i64 lastang = 0, lastang0 = 0, lastpos2 = 0, slope = 0; C cp{0, 0}, zl{0, 0};  i64 SM = 0, RS = 0; i64 segstart = 0; Gold gr; i64 kq = 0; bool haveK = false; std::vector<int8_t> out;
-    int fineage = 0; bool good = false; const int ND = 64, JD = ND + (int)par("jd", 51);     // a new frequency is used from symbol ND after a header on: that is JD symbols after the middle of the header, with the delay of the front end
+    i64 lastang = 0, lastang0 = 0, lastpos2 = 0, slope = 0; C cp{0, 0}, zl{0, 0};  i64 SM = 0, RS = 0, nk = 0; i64 segstart = 0; Gold gr; i64 kq = 0; bool haveK = false; std::vector<int8_t> out;
+    // APSK payload amplitude & scale: pd (32u), nd (15u), p_pay (22u Q4), amp (11u), kq_pay (16u), E_ring[3] (20u)
+    i64 pd = 0, nd = 0, p_pay = 0, amp = 0, kq_pay = 0, E_ring[3] = { 0, 0, 0 }; bool haveP = false; int pay_pls = -1;
+    int fineage = 0; bool good = false, loud = false; i64 pw1 = 0; const int ND = 64, JD = ND + (int)par("jd", 51);     // a new frequency is used from symbol ND after a header on: that is JD symbols after the middle of the header, with the delay of the front end
     int TU = (int)par("tu", 57), TC = (int)par("tc", 434), TL = (int)par("tl", 260), DEAF = (int)par("deaf", 0), LATE = (int)par("late", 0), LAG = (int)par("lag", 0), SHOW = (int)par("show", 0); i64 deaf = -1;      // deaf: symbols after a possible header in which the VHDL sees no other, because it is still looking at the first: 5361 clocks; late: samples that still get the old frequency for the same reason; lag: the same for the corrections in every frame, 1 at 42 clocks per symbol, 0 at 84; show=1: the numbers of every header, as the chip reports them
     i32 fw = 0; bool openloop = false;
     i64 jump = 0; bool fresh = false;                                                // last change; no phase to go by at the beginning of this frame
     void nco(i64 df32, bool now = false) { jump = df32; fw = (i32)(fw - df32); if (now && !openloop) { fe->nextf = fw; fe->wait = LATE; if (!LATE) fe->fcw = fw; } }        // df32: 2^32 = one turn per SAMPLE
     void level(C z, i64 p, bool hdr) {                                              // amplitude and noise from a known block: z = sum of its symbols (header: times 1.16443), p = sum |r|^2
         i64 m2 = z.re * z.re + z.im * z.im, rs = p - (hdr ? (std::min<i64>(m2 >> 9, 131071) * 34371) >> 13 : (std::min<i64>(m2 >> 6, 131071) * 116508) >> 16); if (rs < 1) rs = 1;     // 2^22 / (90 * 1.16443^2), 2^22 / 36
-        i64 a = llabs(z.re), b = llabs(z.im), x = std::max(a, b), y = std::min(a, b), m = std::max(x, ((7 * x) >> 3) + (y >> 1)); SM += hdr ? (m * 879) >> 10 : m; RS += rs; }
+        i64 a = llabs(z.re), b = llabs(z.im), x = std::max(a, b), y = std::min(a, b), m = std::max(x, ((7 * x) >> 3) + (y >> 1)); SM += hdr ? (m * 879) >> 10 : m; RS += rs; nk += (hdr ? 90 : 36) << 4; }
     void setk() { i64 num = SM * 14625; kq = RS ? std::min<i64>(65535, num / RS) : 65535; haveK = true; }      // steps * 2^14 for the turned symbol, see README
+    void setpay() {                                                                 // APSK payload amplitude Ay (11u) and scale kq_pay (16u), computed once per frame
+        if (md.bps < 4 || md.ring < 0 || !haveP) return;
+        i64 rsc = std::min<i64>(RS, (1ll << 28) - 1);                               // 28-bit unsigned -> (rsc << 8) fits in 36-bit divider
+        i64 n0_q4 = nk ? std::max<i64>(1, (rsc << 8) / nk) : 1;                     // 22-bit unsigned (Q4 noise power per symbol in r^2 units)
+        i64 es_q4 = p_pay > n0_q4 + 16 ? p_pay - n0_q4 : 16;                        // 22-bit unsigned (Q4 signal power)
+        i64 es_q8 = std::min<i64>(es_q4 << 4, (1ll << 26) - 1);                     // 26-bit unsigned
+        i64 ar_q4 = isqrt_bits(es_q8, 13);                                          // 13-bit unsigned (Q4 payload amplitude on 9-bit r grid)
+        amp = std::min<i64>(2047, (ar_q4 * 2385 + 2048) >> 12);                     // 11-bit unsigned (8 * 1.16443534 / 16 = 0.582218 ≈ 2385 / 4096)
+        kq_pay = std::min<i64>(65535, (ar_q4 * 14928) / n0_q4);                     // 16-bit unsigned (3 * 2^14 * sqrt(2) / (4 * 1.16443534) = 14928.4)
+        for (int r = 0; r < 3; r++) E_ring[r] = APSK_E[md.ring][r] * amp;           // 20-bit unsigned (computed in dvb_soft at EMPTY)
+    }
     void segment(i64 first, int count, int posfirst, i64 phi, i64 dphi, int D, i64 lead2) {   // data symbols first .. first+count-1; phi: phase at the known block before; dphi over D symbols; lead2: 2 * distance from there to the first
         i64 sl = D ? (dphi < 0 ? -((-dphi << 16) / D) : (dphi << 16) / D) : slope; slope = sl; i64 a = (phi << 16) + (sl * lead2 >> 1); int extra = md.bps == 3 ? 4096 : 0; (void)posfirst;     // sl: 2^32 = one turn per symbol
+        i64 ks = md.bps >= 4 ? kq_pay : kq;
         for (int i = 0; i < count; i++) {
             C r = unscramble(ring[(first + i) & 2047], gr.next()); i64 an = ((a + 32768) >> 16); C y = rot({ r.re * 8, r.im * 8 }, (8192 - an - extra) & 0xFFFF); a += sl;
-            i64 q[3]; demap(y, md.bps, kq, q); for (int b = 0; b < md.bps; b++) out.push_back((int8_t)q[b]);
+            i64 q[5]; demap(y, md, ks, E_ring, q); for (int b = 0; b < md.bps; b++) out.push_back((int8_t)q[b]);
             if (fd) fprintf(fd, "%ld %ld\n", (long)y.re, (long)y.im);
         }
     }
@@ -206,7 +248,7 @@ struct Tracker {
             if (doubt > 60000) { fineage = 0; doubt = 0; np_clear(); return; }
             i64 k = ((phc - phs) - (dh * 256) + (1 << 23)) >> 24; ph13 = pp13 = { 0, 0 }; seen = 0; nco(per_symbol(dh + k * 65536, md.len) >> 2); return;
         }
-        // Power, and twice the turn from piece to piece as far as it fits the frequency (AGY): together against the mean power.  Odd frequencies turn by half a turn from piece to piece.
+        // Power, and twice the turn from piece to piece as far as it fits the frequency: together against the mean power.  Odd frequencies turn by half a turn from piece to piece.
         if (!chunks) return; i64 sum = 0, best = -1; int m = 0;
         for (int b = 0; b < NF; b++) {
             i64 rr = b & 1 ? rl[b].re : -rl[b].re, ri = llabs(rl[b].im), x = std::max(rr, ri), y = std::min(rr, ri), v = score[b] + (rr < 0 ? 0 : 2 * std::max(x, x - ((x + 7) >> 3) + (y >> 1))); sum += score[b]; if (v > best) { best = v; m = b; } }
@@ -228,7 +270,11 @@ struct Tracker {
         if (md.pilots) {
             if (ok) known(h.ang, 2 * md.len + 89, h0 + 90 + md.pilots * 1476, left);
             else segment(h0 + 90 + md.pilots * 1476, left, 0, lastang, 0, 0, 37);        // no header found: the phase goes on turning as before
-            if (good) { fprintf(ff, "%d %d %zu %ld %ld %ld %.1f %d\n", md.pls, md.code, out.size(), (long)h0, (long)kq, (long)fw, 100. * h.m2 / (std::max<i64>(h.pw, 1) * 434.), (int)st); fwrite(out.data(), 1, out.size(), fl); frames++; }
+            if (good) { fprintf(ff, "%d %d %zu %ld %ld %ld %.1f %d\n", md.pls, md.code, out.size(), (long)h0, (long)(md.bps >= 4 ? kq_pay : kq), (long)fw, 100. * h.m2 / (std::max<i64>(h.pw, 1) * 434.), (int)st); fwrite(out.data(), 1, out.size(), fl); frames++; }
+        }
+        if (ok && !loud && md.bps >= 4 && nd > 0) {                                          // update 4-frame IIR of per-symbol payload power (Q4)
+            i64 pf = (pd << 4) / nd;                                                // 22-bit unsigned (36-bit / 15-bit)
+            if (haveP && pay_pls == md.pls) p_pay = (p_pay * 3 + pf + 2) >> 2; else { p_pay = pf; haveP = true; pay_pls = md.pls; }
         }
         out.clear(); if (ok) thirds(h);
         if (md.pilots || md.code >= 0) onward = (lastang + ((slope * (md.pilots ? left + 63 : 45 + (md.data - (blk - 1) * NB) / 2)) >> 16)) & 0xFFFF; else onward = h.ang;
@@ -238,7 +284,7 @@ struct Tracker {
     }
     void begin(const Hdr& h, i64 start, bool ok = true) {
         md = MODES[h.pls]; h0 = start; good = good && md.code >= 0; g.reset(); gr.reset(); i64 a0 = (h.ang + ((jump * JD) >> 15)) & 0xFFFF; lastang = a0; lastpos2 = 89;      // the frequency changes JD symbols after the middle of the header: phase as if it had been so already then
-        if (ok) { SM -= SM >> 2; RS -= RS >> 2; level({ h.z.re >> 2, h.z.im >> 2 }, h.pw, true); setk(); if (SHOW) printf("header: power %ld likeness %ld frequency %06x scale %ld\n", (long)h.pw, (long)(h.m2 >> 12), (unsigned)(fw >> 8) & 0xFFFFFF, (long)kq); } ps[0] = ps[1] = ps[2] = { 0, 0 }; pp = 0;
+        if (ok) { SM -= SM >> 2; RS -= RS >> 2; nk -= nk >> 2; level({ h.z.re >> 2, h.z.im >> 2 }, h.pw, true); setk(); if (md.bps >= 4 && haveP && pay_pls == md.pls) setpay(); if (SHOW) printf("header: power %ld likeness %ld frequency %06x scale %ld\n", (long)h.pw, (long)(h.m2 >> 12), (unsigned)(fw >> 8) & 0xFFFFFF, (long)(md.bps >= 4 ? kq_pay : kq)); } ps[0] = ps[1] = ps[2] = { 0, 0 }; pp = 0; pd = 0; nd = 0;
         pos = 90; if (!md.pilots) np_begin(a0); }
     void thirds(const Hdr& h) { i64 a = h.s1.re >> 3, b = h.s1.im >> 3, c = h.s3.re >> 3, d = h.s3.im >> 3; ph13.re += c * a + d * b; ph13.im += d * a - c * b; }
     void symbol(C y12) {
@@ -246,7 +292,7 @@ struct Tracker {
         if (st == SEARCH) {
             if (n > 90 && n > deaf && sy.over(TU)) {
                 deaf = n + DEAF; triggers++; C w[90]; for (int k = 0; k < 90; k++) w[k] = ring[(n - 90 + k) & 2047]; Hdr h = header(w, true);
-                if (h.m2 > h.pw * TC && MODES[h.pls].len) { accepted++; i64 f20 = (2 * (h.bin - 9) + 1) * BINSTEP / 2; nco(f20 << 11, true); SM = RS = 0; ph13 = pp13 = { 0, 0 }; seen = 0; fineage = 0; good = false; np_clear(); doubt = 0; thirds(h); jump = 0; begin(h, n - 90); fresh = true; st = VERIFY; miss = 0; }
+                if (h.m2 > h.pw * TC && MODES[h.pls].len) { accepted++; i64 f20 = (2 * (h.bin - 9) + 1) * BINSTEP / 2; nco(f20 << 11, true); SM = RS = nk = 0; haveP = false; pay_pls = -1; ph13 = pp13 = { 0, 0 }; seen = 0; fineage = 0; good = false; np_clear(); doubt = 0; thirds(h); jump = 0; pw1 = h.pw; begin(h, n - 90); fresh = true; st = VERIFY; miss = 0; }
             }
             return;
         }
@@ -254,11 +300,15 @@ struct Tracker {
         if (n - 1 - h0 < md.len) {                                  // inside the frame
             int p = pos++; int dn = g.next(); int k = p - 90;
             if (!md.pilots && md.code >= 0) np_symbol(r, k);
-            if (md.pilots && k % 1476 >= 1440 && k / 1476 < md.pilots) {
+            bool in_pil = md.pilots && k % 1476 >= 1440 && k / 1476 < md.pilots;
+            if (!in_pil && md.bps >= 4) { pd += r.re * r.re + r.im * r.im; nd++; }
+            if (in_pil) {
                 int j = k % 1476 - 1440; C v = unscramble(r, dn); ps[j / 12].re += v.re; ps[j / 12].im += v.im; pp += r.re * r.re + r.im * r.im;
                 if (j == 35) {
                     C z = { ps[0].re + ps[1].re + ps[2].re, ps[0].im + ps[1].im + ps[2].im }; pp13.re += ps[2].re * ps[0].re + ps[2].im * ps[0].im; pp13.im += ps[2].im * ps[0].re - ps[2].re * ps[0].im;
-                    int b = k / 1476; if (b) { cp.re += z.re * zl.re + z.im * zl.im; cp.im += z.im * zl.re - z.re * zl.im; } else cp = { 0, 0 }; zl = z; known(angle(z), 2 * p - 35, h0 + 90 + b * 1476, 1440); for (int i = 0; i < 36; i++) gr.next();
+                    int b = k / 1476; if (b) { cp.re += z.re * zl.re + z.im * zl.im; cp.im += z.im * zl.re - z.re * zl.im; } else cp = { 0, 0 }; zl = z;
+                    if (good && b == 0 && md.bps >= 4 && (!haveP || pay_pls != md.pls) && nd > 0) { p_pay = (pd << 4) / nd; haveP = true; pay_pls = md.pls; setpay(); }
+                    known(angle(z), 2 * p - 35, h0 + 90 + b * 1476, 1440); for (int i = 0; i < 36; i++) gr.next();
                     level(z, pp, false); ps[0] = ps[1] = ps[2] = { 0, 0 }; pp = 0;
                 }
             }
@@ -267,10 +317,11 @@ struct Tracker {
         if (n - h0 == md.len + 90) {                                // the next header should be complete now
             C w[90]; for (int k = 0; k < 90; k++) w[k] = ring[(n - 90 + k) & 2047]; Hdr h = header(w, false); bool ok = h.m2 > h.pw * TL && MODES[h.pls].len;
             if (fd) fprintf(stderr, "header at %ld: pls %d metric %.1f\n", (long)(n - 90), h.pls, 20. * h.m2 / (h.pw * 434.));
-            if (st == VERIFY) { if (ok) { st = LOCKED; locks++; } else { st = SEARCH; return; } }
+            if (st == VERIFY) { if (ok) { st = LOCKED; locks++; loud = pw1 > 2 * h.pw && !par("noloud", 0); if (loud) { SM = RS = nk = 0; ph13 = { 0, 0 }; } }      // the first header of a burst came before the level control had settled: all averages begin with the second
+                 else { st = SEARCH; return; } }
             endframe(h, ok);
             if (ok) miss = 0; else { h.pls = md.pls; h.ang = onward; if (++miss >= 5) { st = SEARCH; return; } }
-            begin(h, n - 90, ok);
+            begin(h, n - 90, ok); loud = false;
         }
     }
 };

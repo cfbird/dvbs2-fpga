@@ -6,7 +6,7 @@ architecture sim of tb_symbols is
   signal clk, rst, sv, mv, stop : std_logic := '0'; signal re, im : signed(11 downto 0) := (others => '0'); signal llr : signed(5 downto 0);
 begin
   clk <= not clk after 5 ns when stop = '0' else '0';
-  dut : entity work.dvb_symbols port map (clk => clk, rst => rst, s_valid => sv, s_re => re, s_im => im, fcw => open, m_valid => mv, m_ready => '1', m_llr => llr, m_first => open, m_last => open, m_code => open, m_psk8 => open, lost => open, locked => open, frame => open, missed => open, idle => open, pls => open, like => open, power => open, scale => open);
+  dut : entity work.dvb_symbols port map (clk => clk, rst => rst, s_valid => sv, s_re => re, s_im => im, fcw => open, m_valid => mv, m_ready => '1', m_llr => llr, m_first => open, m_last => open, m_code => open, m_bps => open, lost => open, locked => open, frame => open, missed => open, idle => open, pls => open, like => open, power => open, scale => open);
   process
     file f : text open read_mode is FIN; variable l : line; variable a, b : integer;
   begin

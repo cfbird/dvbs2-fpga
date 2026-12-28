@@ -21,7 +21,8 @@ Everything is started from the top folder. The comparing tests end with an exit 
 | `demod/sim/try_model.py`, `start_model.py` | the model on made-up channels: noise, frequency offset, wrong clock, phase noise; random starts | how good is the method? |
 | `demod/sim/check_front.py`, `check_sync.py`, `check_header.py` | single blocks against the model | finds the place of a fault |
 | `demod/sim/check_symbols.py` | symbols to soft bits: modes with and without pilots, a new mode every frame, missing headers, the signal gone for a while | the tracking logic has the most states |
-| `demod/sim/check_pace.py` | the same with symbols at the speed of the radio, and with symbols that are exactly zero in awkward places | `check_symbols.py` waits until the receiver is ready for the next symbol; a radio does not |
+| `demod/sim/check_apsk.py` | the same for 16APSK and 32APSK, 46 cases: every ring ratio, data as strong as the pilots or not, a new mode every frame, bursts out of silence, many missing headers, at the speed of the radio too | the level decides here, not only the phase |
+| `demod/sim/check_pace.py` | the same with symbols at the speed of the radio, and with symbols that are exactly zero in awkward places | `check_symbols.py` waits until the receiver is ready for the next symbol; a radio does not. 84 runs, those with pilots down to 16 clocks per symbol |
 | `demod/sim/check_restart.py` | a restart in noise or in the middle of a signal; the soft bits afterwards must be those after power-up | see below |
 | `demod/sim/check_ranges.py` | the tracking logic in GHDL itself, over an hour | the fast simulation (CXXRTL) lets a number run over in silence, GHDL stops |
 | `demod/sim/check_overrun.py` | the output blocked for up to 700,000 clocks | frames may be lost then, but never mixed up |
@@ -29,8 +30,10 @@ Everything is started from the top folder. The comparing tests end with an exit 
 | `decoder/sim/check_encoder.py`, `decoder/bch.py` | the models' code words against GNU Radio, all 34 codes | is the model itself right? |
 | `demod/sim/check_rx.py` | the whole receiver: samples in, frames out, compared with what was sent | |
 | `boards/b210/check_b210.py` | the receiver as it sits in the B210 image, still in simulation, read by the host program's own code | the parts in between are part of the test |
+| `boards/b210/check_soft_b210.py` | the B210 version that sends soft bits, from the samples to the frames; the soft bits must be those of the model, down to 8 clocks per sample | the front end works on several samples at once |
+| `decoder/sim/check_soft.py`, `boards/b210/check_lost.cpp` | the decoder that runs on the computer against the models, all 34 codes; words left out on the way over USB | lost data must cost a frame, never make a wrong one |
 | `boards/b210/check_netlist.py` | ISE builds the front end, ISE's simulator runs the result against the source, without and with pauses between the samples | the other simulations read only the source |
-| `boards/b210/check_dsp.py` | reads the finished layout of the whole image: does any multiplier block of the receiver change its function while it runs? `build.sh` calls it and throws the image away if so | in the whole image ISE may build the same source in another way than alone |
+| `boards/b210/check_dsp.py` | reads the finished layout of the whole image: does any multiplier block of the receiver change its function while it runs, by its OPMODE inputs or by the reset or enable of the register behind them? `build.sh` calls it and throws the image away if so | in the whole image ISE may build the same source in another way than alone |
 
 Do the tests notice a fault? Two were put into a copy of the decoder on purpose, a wrong bit order for 8PSK and an early stop that does nothing. `check_fec.py` failed on both.
 
@@ -39,7 +42,7 @@ Do the tests notice a fault? Two were put into a copy of the decoder on purpose,
 `dvb_b210_rx IMAGE test` writes samples from a file into the receiver on the B210 and reads the frames back. Nothing is transmitted, and the antenna plays no part. The samples come much more slowly than from a radio, so this shows that the logic is built right, not that it keeps up.
 
 ```sh
-mkdir -p build; g++ -O2 -std=c++17 -o build/dvb_b210_rx boards/b210/dvb_b210_rx.cpp -luhd
+mkdir -p build; g++ -O2 -march=native -std=c++17 -o build/dvb_b210_rx boards/b210/dvb_b210_rx.cpp -luhd
 python3 boards/b210/make_test.py make /tmp/t.i16                 # four modes in turn, 12 frames, 11 dB
 build/dvb_b210_rx build/usrp_b210_dvbs2.bin test /tmp/t.i16 /tmp/t.ts
 python3 boards/b210/make_test.py check /tmp/t.ts                 # 178 packets, all exactly as sent
@@ -57,7 +60,19 @@ In the test with 12 frames the first one only serves to find the signal; the oth
 | QPSK 1/2, 11 dB | 12, 8, 0, 8 and 12, 12, 5, 8 | 12, 12, 12, 12 |
 | 8PSK 8/9, 14 dB | 12, 9, 0, 0 and 12, 11, 0, 0 | 12, 12, 12, 12 |
 
-All 756 packets that came out with the correction were exactly as sent. The restarts come during noise, after 252,000 samples (178,000 for 8PSK). The column on the right is from the present image, seed 6; before each of the three tests another image was loaded, so that the first of the four pieces met a fresh receiver. The image for roll-off 0.35 gives the same: 12, 12, 12, 12 in all three modes.
+All 756 packets that came out with the correction were exactly as sent. The restarts come during noise, after 252,000 samples (178,000 for 8PSK). The column on the right is from the present image, seed 3; before each of the three tests another image was loaded, so that the first of the four pieces met a fresh receiver. The image for roll-off 0.35 gives the same: 12, 12, 12, 12 in all three modes.
+
+**Bursts out of silence.** Three bursts, noise only before and after each. The first frame of a burst serves to find the signal, so 27 of 30 and 12 of 15 is all there is to get. Right frames, on the chip, in the image that sends soft bits:
+
+| Mode, with pilots, 14 dB | Before the correction for loud first headers | With it |
+|---|---|---|
+| 32APSK 3/4 short, 3 x 10 frames | 1 | 27 |
+| 32APSK 3/4 normal, 3 x 5 frames | 0 | 12 |
+
+```sh
+python3 boards/b210/make_test.py bursts /tmp/b.i16 99 14 10 60000        # PLS code, Es/N0, frames, silence in symbols
+build/dvb_b210_rx build/usrp_b210_dvbs2_soft.bin test /tmp/b.i16 /tmp/b.ts
+```
 
 **Whole numbers from the chip.** For every header the receiver also reports power, likeness, frequency and scale as whole numbers. With the same samples they must be those of the model, to the last digit. This is a much sharper test than counting frames: it showed the first fault below while every packet was still right.
 
@@ -67,19 +82,19 @@ build/dvb_b210_rx build/usrp_b210_dvbs2.bin test /tmp/n.i16 /tmp/n.ts 2> /tmp/n.
 python3 boards/b210/make_test.py numbers /tmp/n.i16 /tmp/n.txt   # needs the model, see the README
 ```
 
-The present image gives the model's numbers in 11 of 11 headers of this file, and in 12 of 12 headers of a second one (QPSK 1/4, 14 dB). The image before the correction gave them in 0 of 12. The frequency word reaches the matched filter a little later in the chip than in the model, because the samples come over USB: `numbers` tries 0 to 4 samples and says which fits (here 2).
+The present image gives the model's numbers in 11 of 11 headers of this file, and in 12 of 12 headers of a second one (QPSK 1/4, 14 dB). The image before the correction gave them in 0 of 12. The frequency word reaches the matched filter a little later in the chip than in the model, because the samples come over USB: `numbers` tries 0 to 4 samples and says which fits (here 1).
 
 ## Over the air
 
 Bursts from a bladeRF x40 to the B210 over a few metres, with known data, so that every packet can be compared. The results are in the [README](../README.md#usrp-b210). This is the only test at full speed with a real oscillator, a real filter and real noise, and it found what no simulation had: an analog filter set too narrow by the host program.
 
-A few metres indoors at 14 to 16 dB say nothing about range or about fading. The limits in noise come from the model.
+A few metres indoors at 14 to 20 dB say nothing about range or about fading. The limits in noise come from the model.
 
 ## Timing
 
 ISE's own report is not enough here. Ettus' constraint file lets it check the radio clock only at half its speed, so a faulty image can be called good. `boards/b210/check_timing.sh` checks the finished image at the real 56 MHz, and `build.sh` throws away an image that misses it.
 
-One clock at 56 MHz is 17.86 ns. The slowest path of the present image (seed 6) takes 17.24 ns, with no errors for setup or hold. Of the same source, seeds 3, 4 and 5 also meet the timing (17.27, 17.23 and 17.14 ns).
+One clock at 56 MHz is 17.86 ns. The slowest path of the present image with the decoder (seed 3) takes 17.25 ns, that of the image with soft bits (seed 7) 17.23 ns, with no errors for setup or hold. Of the same source, seed 5 (17.26 ns) and for soft bits seed 4 (17.26 ns) also meet the timing.
 
 ## Faults found this way
 
@@ -87,6 +102,8 @@ One clock at 56 MHz is 17.86 ns. The slowest path of the present image (seed 6) 
 |---|---|---|---|
 | ISE 14.7 built the matched filter wrongly. Every output is a sum that starts at 1024, for rounding; ISE moved the sum into a multiplier block and lost the 1024, so the sum began with a part of the one before. Measured on the headers this cost about 0.2 dB at an Es/N0 of 5 dB, 0.7 dB at 14 dB and 2 dB at 20 dB | the scale reported by the chip was 14 to 23 % lower than in the simulation. The model with this fault put in gives the chip's numbers exactly | the source is right, and the error correction repaired the rest | `check_dsp.py` finds it in the layout of the faulty image, `make_test.py numbers` on the chip. The sum is kept out of the multiplier blocks now |
 | After a restart the frame search could stay blind: a running sum was set to zero, but the memory with the values it takes away again was not | on the chip and in simulation: frames missing after a restart; in the simulation at the speed of the radio 2 of 72 restarts were as after power-up, now 72 of 72 | every simulation began with an empty memory | `check_restart.py`, `make_test.py restart` |
+| After silence the level control is turned up, so the first header of a burst comes about 20 times too strong. It went into the noise estimate, and the soft bits were far too small for about ten frames; it also led the first decision about the frequency, which was a whole turn off in 13 to 20 of 100 bursts of 8PSK 3/4 and 32APSK 3/4, normal frames | in the restart test on the chip, short 32APSK 3/4 gave only 5 frames in each of the four pieces, where 13 are possible; the model gave the same 5, and all 13 with the correction | QPSK and 8PSK get along with soft bits that are too small. And a test helper counted a frame of nothing but zeros as right, because that is a valid code word | if the first header is more than twice as strong as the second, all averages begin with the second. Bursts in `check_apsk.py` |
+| A counter of the known symbols, one part of the noise estimate, ran over when several headers in a row were missing | a review of the code; in the new test then 31,565 of 874,800 soft bits were wrong | the tests had one missing header, not four of five | `check_apsk.py` |
 | In a frame without pilots, a symbol of exactly zero right after the header could overwrite the marks of its neighbours and change the soft bits after it | a review of the code, then a test made for it | the test waited after every symbol | `check_pace.py` |
 | After lost USB data the host program could join parts of two frames and call the result right; a wrong checksum was blamed on the packet after the damaged one | a review of the code, then lost words at many places | the simulation never lost anything | frame numbers are compared now; damaged packets carry the transport error mark |
 | Several test scripts reported success whatever happened | a review of the code | nobody tests the tests | exit codes; faults put in on purpose |
@@ -100,4 +117,5 @@ One clock at 56 MHz is 17.86 ns. The slowest path of the present image (seed 6) 
 - Range, fading and interference over the air.
 - Roll-off 0.25 on the chip.
 - Lost USB data on a real B210: the reader was tested with words left out.
-- While searching, the receiver needs 5,361 clocks to look at a possible header and does not look at others meanwhile. The model has to be told this (`deaf=`); other small delays of the VHDL during the search are not in the model.
+- Live signals faster than 2 million symbols per second.
+- While searching, the receiver needs 5,361 clocks to look at a possible header and does not look at others meanwhile, so at high symbol rates it can take a few frames to find a signal. The model has to be told this (`deaf=`); other small delays of the VHDL during the search are not in the model.
