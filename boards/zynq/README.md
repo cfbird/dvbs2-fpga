@@ -9,7 +9,7 @@ The receiver for radios with a Zynq-7020 and an AD9361, first of all the [PlutoS
 | `dvb_axis.vhd` | the receiver with the connections a Zynq design uses |
 | `dvb_axis.xdc` | constraints for its two clocks |
 | `place.tcl` | place and route with Vivado, for size and speed |
-| `netlist.sh`, `tb_netlist.v` | compares Vivado's finished circuit with the source in simulation, word by word. No difference in 8 frames with QPSK to 32APSK (`P=18`, all frames, before the last savings) |
+| `netlist.sh`, `tb_netlist.v` | compares Vivado's finished circuit with the source in simulation, word by word. No difference in 7 short frames with pilots, QPSK to 32APSK, for the version recommended below and, before the last savings, for `P=18` with all frames. The source runs with its default settings (`P=18`, all frames) each time |
 | `package_ip.tcl` | makes an IP block for Vivado's block design out of it |
 | `selftest.tcl`, `selftest_sim.tcl`, `tb_selftest.sv`, `selftest_run.cpp` | a complete design without a radio: samples from memory, frames back into memory. See below |
 | `sim_axis.cpp`, `check_axis_rx.py`, `check_axis.py` | the whole block in simulation, against the frames sent and, for soft bits, against the model |
@@ -39,7 +39,7 @@ Vivado 2022.2, placed and routed for the XC7Z020-2, the block alone:
 | `P=36`, `PILOTS_ONLY=true` | 125 MHz | 24,615 (46 %) | 85.5 (61 %) | 59 (27 %) |
 | soft bits, no decoder (before the last savings) | 100 MHz | 17,960 (34 %) | 9.5 (7 %) | 63 (29 %) |
 
-**Recommended for the R2:** `P=36`, `FIFO_AB=15`, `PILOTS_ONLY=true`. `P=36` decodes twice as many bits at a time, which 32APSK needs at the highest rates. `PILOTS_ONLY` leaves out the part that follows the carrier through frames without pilots. That saves about 6,000 LUT. The receiver still recognizes such frames and steps over them.
+**Recommended for the R2:** `P=36`, `FIFO_AB=15`, `PILOTS_ONLY=true`. `P=36` decodes twice as many bits at a time, which 32APSK needs at the highest rates. In simulation the decoder gives the same result as the model with all 34 codes. `PILOTS_ONLY` leaves out the part that follows the carrier through frames without pilots. That saves about 6,000 LUT. The receiver still recognizes such frames and steps over them.
 
 143 MHz is just missed (by 0.2 ns).
 
