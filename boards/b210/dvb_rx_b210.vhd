@@ -7,6 +7,7 @@
 -- read 1: D5 and the first reading
 library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
 entity dvb_rx_b210 is
+  generic (APSK : boolean := false; FIFO_AB : positive := 13);      -- APSK: the decoder takes 16APSK and 32APSK too; they need FIFO_AB = 14 at high symbol rates
   port (clk, rst : in std_logic; rx_stb : in std_logic; rx_iq : in std_logic_vector(31 downto 0); out_stb : out std_logic; out_iq : out std_logic_vector(31 downto 0);
         wr_sample, wr_ctrl : in std_logic; wdata : in std_logic_vector(31 downto 0); raddr : in std_logic_vector(7 downto 0); rdata : out std_logic_vector(63 downto 0));
 end entity;
@@ -17,7 +18,7 @@ architecture rtl of dvb_rx_b210 is
   type q_t is array (0 to 15) of std_logic_vector(31 downto 0); signal q : q_t := (others => (others => '0')); signal wp, rp : unsigned(4 downto 0) := (others => '0'); signal b0 : std_logic_vector(7 downto 0); signal half, first, tail : std_logic; signal info : std_logic_vector(31 downto 0);
   signal w : std_logic_vector(31 downto 0) := (others => '0'); signal ix : unsigned(3 downto 0) := (others => '0'); signal v, first_v : std_logic_vector(23 downto 0) := (others => '0');
 begin
-  core : entity work.dvb_rx port map (clk => clk, rst => r, max_iter => passes, s_valid => sv, s_ready => sr, s_re => signed(sq(31 downto 16)), s_im => signed(sq(15 downto 0)), m_valid => mv, m_ready => mr, m_last => ml, m_data => md, m_ok => mo, m_hdr_ok => mh, m_fixed => mx, m_iter => mt, m_code => mc,
+  core : entity work.dvb_rx generic map (APSK => APSK, FIFO_AB => FIFO_AB) port map (clk => clk, rst => r, max_iter => passes, s_valid => sv, s_ready => sr, s_re => signed(sq(31 downto 16)), s_im => signed(sq(15 downto 0)), m_valid => mv, m_ready => mr, m_last => ml, m_data => md, m_ok => mo, m_hdr_ok => mh, m_fixed => mx, m_iter => mt, m_code => mc,
     locked => lk, frame => fr, missed => mi, lost => lo, pls => ps, fcw => fw, rate => rt, like => li, power => pw, scale => sc);
   first_v <= lk & "0000000" & x"02" & ps;                         -- locked, version, mode (PLS code)
   process (clk) variable room : boolean; variable nn : unsigned(7 downto 0); begin if rising_edge(clk) then

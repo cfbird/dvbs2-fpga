@@ -9,7 +9,7 @@
 library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
 use work.ldpc_dec_pkg.all;
 entity ldpc_dec is
-  generic (P : positive := 18);                                   -- lanes; divides 360, 9 to 40
+  generic (P : positive := 18; APSK : boolean := true);           -- lanes (divides 360, 9 to 40); APSK: 16APSK (4 cols) and 32APSK (5 cols) bit orders
   port (
     clk, rst  : in  std_logic;
     -- frame of soft bits in transmission order, positive = 0; code and max_iter are taken when s_valid rises for the first one
@@ -26,7 +26,7 @@ entity ldpc_dec is
     m_ok      : out std_logic;                                    -- every check of this frame holds
     m_iter    : out unsigned(5 downto 0);                         -- iterations used
     m_code    : out unsigned(5 downto 0);                         -- the frame's code number
-    psk8      : in  std_logic := '0';                             -- taken with code: soft bits come in the order of 8PSK symbols (three thirds of the frame, bit by bit in turn)
+    bps       : in  unsigned(2 downto 0) := to_unsigned(2, 3);    -- taken with code: bits per symbol (2..5); 3 = 8PSK (three thirds, with code order), 4 = 16APSK (four quarters), 5 = 32APSK (five fifths)
     hurry     : in  std_logic := '0');                            -- stop after the iteration that is running
 end entity;
 architecture rtl of ldpc_dec is
@@ -93,14 +93,18 @@ architecture rtl of ldpc_dec is
 
   -- loading and unloading
   -- a place in the frame: parity part, lane, address, for parity also word and layer
+  function sel_pos(cond : boolean; a, b : positive) return positive is begin if cond then return a; else return b; end if; end;
+  constant NCOLS : positive := sel_pos(APSK, 5, 3);
   type place_t is record par : std_logic; lane : lane_t; addr : natural range 0 to ADDRS + S; w : word_t; l : natural range 0 to MAX_LAYERS; end record;
   type places_t is array (natural range <>) of place_t;
-  function place(c : code_t; third : natural) return place_t is variable i, q : natural; begin      -- where each third of the frame begins
-    i := third * (c.info + c.layers) * 120; if i < c.info * 360 then return ('0', i mod P, i / P, 0, 0); end if;
+  function place(c : code_t; part, cols : natural) return place_t is variable i, q : natural; begin      -- where each column of the frame begins
+    i := part * (c.info + c.layers) * (360 / cols); if i < c.info * 360 then return ('0', i mod P, i / P, 0, 0); end if;
     i := i - c.info * 360; q := i / c.layers; return ('1', q mod P, c.info * S + (i mod c.layers) * S + q / P, q / P, i mod c.layers); end;
-  function places(third : natural) return places_t is variable r : places_t(CODES'range); begin for i in CODES'range loop r(i) := place(CODES(i), third); end loop; return r; end;
-  constant THIRD1 : places_t(CODES'range) := places(1); constant THIRD2 : places_t(CODES'range) := places(2);
-  signal ld : places_t(0 to 2); signal lc : natural range 0 to 2; signal ps8 : std_logic; signal ld_left : natural range 0 to 64800;
+  function places(part, cols : natural) return places_t is variable r : places_t(CODES'range); begin for i in CODES'range loop r(i) := place(CODES(i), part, cols); end loop; return r; end;
+  constant THIRD1 : places_t(CODES'range) := places(1, 3); constant THIRD2 : places_t(CODES'range) := places(2, 3);
+  constant FOURTH1 : places_t(CODES'range) := places(1, 4); constant FOURTH2 : places_t(CODES'range) := places(2, 4); constant FOURTH3 : places_t(CODES'range) := places(3, 4);
+  constant FIFTH1 : places_t(CODES'range) := places(1, 5); constant FIFTH2 : places_t(CODES'range) := places(2, 5); constant FIFTH3 : places_t(CODES'range) := places(3, 5); constant FIFTH4 : places_t(CODES'range) := places(4, 5);
+  signal ld : places_t(0 to 4); signal lc : natural range 0 to NCOLS - 1; signal bp : natural range 2 to NCOLS; signal ld_left : natural range 0 to 64800;
   signal ul_addr : natural range 0 to ADDRS; signal ul_v : std_logic_vector(1 to 3); signal ul_busy : std_logic; signal sh : std_logic_vector(P + 6 downto 0); signal cnt : natural range 0 to P + 7; signal left : natural range 0 to MAX_GROUPS * 45;
   signal m_valid_i : std_logic;
 
@@ -120,8 +124,16 @@ begin
     if rising_edge(clk) then
       rom_q <= ROM(e mod 2 ** AB);
       case state is
-        when WAITING => ok <= '0'; ci <= code_no(code, CODES'length); ps8 <= psk8; maxit <= max_iter; if max_iter = 0 then maxit <= to_unsigned(1, 6); end if; if s_valid = '1' then state <= LOOKUP; end if;
-        when LOOKUP  => cd <= CODES(ci); ld(0) <= ('0', 0, 0, 0, 0); ld(1) <= THIRD1(ci); ld(2) <= THIRD2(ci); lc <= 0; if ps8 = '1' and CODES(ci).order = 1 then lc <= 2; elsif ps8 = '1' and CODES(ci).order = 2 then lc <= 1; end if; ld_left <= (CODES(ci).info + CODES(ci).layers) * 360; state <= LOAD;
+        when WAITING => ok <= '0'; ci <= code_no(code, CODES'length);
+          if APSK then if bps >= 2 and bps <= 5 then bp <= to_integer(bps); else bp <= 2; end if; elsif bps = 3 then bp <= 3; else bp <= 2; end if;
+          maxit <= max_iter; if max_iter = 0 then maxit <= to_unsigned(1, 6); end if; if s_valid = '1' then state <= LOOKUP; end if;
+        when LOOKUP  => cd <= CODES(ci); ld(0) <= ('0', 0, 0, 0, 0);
+          if APSK then
+            if bp = 4 then ld(1) <= FOURTH1(ci); ld(2) <= FOURTH2(ci); ld(3) <= FOURTH3(ci);
+            elsif bp = 5 then ld(1) <= FIFTH1(ci); ld(2) <= FIFTH2(ci); ld(3) <= FIFTH3(ci); ld(4) <= FIFTH4(ci);
+            else ld(1) <= THIRD1(ci); ld(2) <= THIRD2(ci); end if;
+          else ld(1) <= THIRD1(ci); ld(2) <= THIRD2(ci); end if;
+          lc <= 0; if bp = 3 and CODES(ci).order = 1 then lc <= 2; elsif bp = 3 and CODES(ci).order = 2 then lc <= 1; end if; ld_left <= (CODES(ci).info + CODES(ci).layers) * 360; state <= LOAD;
         when LOAD    =>
           e <= cd.first; e0 <= cd.first; j <= 0; t <= 0; pass2 <= '0'; first <= '1'; lbase <= 0; sbase <= 0; sbase0 <= 0; layer <= 0; iter <= to_unsigned(1, 6);
           if s_valid = '1' then
@@ -133,8 +145,10 @@ begin
               pl.l := 0; if pl.lane < P - 1 then pl.lane := pl.lane + 1; else pl.lane := 0; if pl.w < S - 1 then pl.w := pl.w + 1; end if; end if; pl.addr := cd.info * S + pl.w;
             end if;
             ld(lc) <= pl; ld_left <= ld_left - 1; if ld_left = 1 then state <= RUN; end if;
-            if ps8 = '1' then                                     -- 0 1 2, or 2 1 0, or 1 0 2
+            if bp = 3 then                                         -- 8PSK: 0 1 2, or 2 1 0, or 1 0 2
               if cd.order = 1 then if lc = 0 then lc <= 2; else lc <= lc - 1; end if; elsif cd.order = 2 then if lc = 1 then lc <= 0; elsif lc = 0 then lc <= 2; else lc <= 1; end if; elsif lc = 2 then lc <= 0; else lc <= lc + 1; end if;
+            elsif APSK and bp > 3 then                             -- 16APSK (0..3) or 32APSK (0..4)
+              if lc = bp - 1 then lc <= 0; else lc <= lc + 1; end if;
             end if;
           end if;
         when RUN     =>

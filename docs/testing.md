@@ -29,7 +29,7 @@ Everything is started from the top folder. The comparing tests end with an exit 
 | `demod/sim/check_framing.py` | pauses, fades, missing headers and changes of mode at random, 24 runs: every frame that begins must end, with the right length, before the next one begins | half a frame would put the decoder out of step |
 | `demod/sim/check_ranges.py` | the tracking logic in GHDL itself, over an hour | the fast simulation (CXXRTL) lets a number run over in silence, GHDL stops |
 | `demod/sim/check_overrun.py` | the output blocked for up to 700,000 clocks | frames may be lost then, but never mixed up |
-| `decoder/sim/check.py`, `check_fec.py`, `check_bch.py` | LDPC, BCH and both together against the models; with `psk8` the three bit orders of 8PSK, with `hurry` the early stop at different moments (nine in `check_fec.py`, seven in `check.py`), with `stall` pauses on both sides | most frames are too noisy on purpose: the wrong bits must be the same wrong bits |
+| `decoder/sim/check.py`, `check_fec.py`, `check_bch.py` | LDPC, BCH and both together against the models; with `psk8` the three bit orders of 8PSK, with `mod=16,32` those of 16APSK and 32APSK, with `hurry` the early stop at different moments (nine in `check_fec.py`, seven in `check.py`), with `stall` pauses on both sides | most frames are too noisy on purpose: the wrong bits must be the same wrong bits |
 | `decoder/sim/check_encoder.py`, `decoder/bch.py` | the models' code words against GNU Radio, all 34 codes | is the model itself right? |
 | `demod/sim/check_rx.py` | the whole receiver: samples in, frames out, compared with what was sent | |
 | `boards/b210/check_b210.py` | the receiver as it sits in the B210 image, still in simulation, read by the host program's own code | the parts in between are part of the test |
@@ -38,7 +38,7 @@ Everything is started from the top folder. The comparing tests end with an exit 
 | `boards/b210/check_netlist.py` | ISE builds the front end, ISE's simulator runs the result against the source, without and with pauses between the samples | the other simulations read only the source |
 | `boards/b210/check_dsp.py` | reads the finished layout of the whole image: does any multiplier block of the receiver change its function while it runs, by its OPMODE inputs or by the reset or enable of the register behind them? `build.sh` calls it and throws the image away if so | in the whole image ISE may build the same source in another way than alone |
 
-Do the tests notice a fault? Two were put into a copy of the decoder on purpose, a wrong bit order for 8PSK and an early stop that does nothing. `check_fec.py` failed on both.
+Do the tests notice a fault? Two were put into a copy of the decoder on purpose, a wrong bit order for 8PSK and an early stop that does nothing. `check_fec.py` failed on both. The same with two columns swapped in the bit order of 16APSK, and in that of 32APSK: it failed each time, and only for the modulation that was wrong.
 
 ## On the chip, without a radio signal
 
@@ -121,5 +121,6 @@ One clock at 56 MHz is 17.86 ns. The slowest path of the present image with the 
 - Roll-off 0.25 on the chip.
 - Lost USB data on a real B210: the reader was tested with words left out.
 - Live signals faster than 2 million symbols per second.
+- Live signals with the image whose own decoder takes 16APSK and 32APSK; so far only stored samples, which come slowly.
 - While searching, the receiver needs 5,361 clocks to look at a possible header. Of those that come meanwhile it notes the strongest and looks at it next. The model has to be told how long this takes (`deaf=`, in symbols); other small delays of the VHDL during the search are not in the model.
 - A second, stronger signal on the same frequency. The receiver searches in the background only when a header of its own signal is missing.

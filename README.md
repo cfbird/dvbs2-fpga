@@ -1,6 +1,6 @@
 # dvbs2-fpga
 
-An open DVB-S2 / DVB-S2X receiver in VHDL, from radio samples to checked baseband frames for QPSK and 8PSK and to soft bits for 16APSK and 32APSK, and additions to [Open Research Institute's DVB-S2 encoder](https://github.com/OpenResearchInstitute/dvb_fpga). ORI has a finished transmit chain and [asked for help with the receiver](https://www.openresearch.institute/2026/02/23/inner-circle-newsletter-january-february-2026/).
+An open DVB-S2 / DVB-S2X receiver in VHDL, from radio samples to checked baseband frames, QPSK to 32APSK, and additions to [Open Research Institute's DVB-S2 encoder](https://github.com/OpenResearchInstitute/dvb_fpga). ORI has a finished transmit chain and [asked for help with the receiver](https://www.openresearch.institute/2026/02/23/inner-circle-newsletter-january-february-2026/).
 
 **Status:** works in simulation, also on recordings made off the air. It also runs inside a USRP B210: samples sent to the chip over USB come back as exactly the packets the simulation gives. And it decodes live radio, QPSK to 32APSK, up to 2 million symbols per second, over a few metres indoors. This is an independent hobby project, not an ORI release.
 
@@ -8,7 +8,7 @@ An open DVB-S2 / DVB-S2X receiver in VHDL, from radio samples to checked baseban
 |---|---|
 | `demod/` | the demodulator: samples in, soft bits out; exact model in C++, tests, size builds |
 | `decoder/` | LDPC decoder, BCH decoder, descrambler, header check; exact models, tests, size builds |
-| `boards/b210/` | the receiver inside the B210's own FPGA image, in two versions, a host program, and a simulation of both together |
+| `boards/b210/` | the receiver inside the B210's own FPGA image, in three versions, a host program, and simulations of both together |
 | `encoder/patches/` | for ORI's encoder: 16 S2X modes; a corrected dummy frame generator |
 | `encoder/` | tests of the encoder against GNU Radio |
 | `docs/` | [how it is tested, and why](docs/testing.md); pictures |
@@ -29,7 +29,7 @@ An open DVB-S2 / DVB-S2X receiver in VHDL, from radio samples to checked baseban
 | `dvb_soft` | soft bits, for QPSK, 8PSK, 16APSK and 32APSK |
 | `dvb_fifo`, `fec_dec` | buffer, LDPC, BCH, descrambling, header check |
 
-- **Modes:** the DVB-S2 and S2X modes below, normal and short frames, with and without pilots. All DVB-S2 modes of 16APSK and 32APSK with pilots, but only down to the soft bits: the decoder in the FPGA does not take them, [the one on the computer](#error-correction-on-the-computer-16apsk-and-32apsk) does.
+- **Modes:** the DVB-S2 and S2X modes below, normal and short frames, with and without pilots. All DVB-S2 modes of 16APSK and 32APSK with pilots; the decoder in the FPGA takes them when built [with `APSK = true`](#16apsk-and-32apsk-in-the-fpgas-own-decoder), otherwise [the one on the computer](#error-correction-on-the-computer-16apsk-and-32apsk) does.
 - **Roll-off:** 0.20. For 0.25 or 0.35 call `python3 demod/gen_tables.py 0.35` before building; only the numbers of the matched filter change. Checked: the model near the limit of five modes (as good as with 0.20, within 0.04 dB), random starts, and the VHDL front end against the model. A B210 image with 0.35 meets the timing at 56 MHz, and four stored signals through the chip (short QPSK 1/2 and normal 8PSK 23/36, each with and without pilots, mixed at 11 dB; then QPSK 1/2 at 1.5 dB and 8PSK 23/36 at 7.2 dB without pilots, 8PSK 23/36 at 7.0 dB with pilots) give byte for byte the packets of the simulation, 699 in all, each exactly as sent. That was before the two corrections described under [USRP B210](#usrp-b210); the image built with them passed the first of these signals (178 of 178 packets), the restart test and the comparison of the header readings with the model. Over the air (bladeRF x40 to B210, indoors, 800 ksym/s, Es/N0 14 to 16 dB) it decoded normal QPSK 1/2 and 8PSK 23/36 with pilots, QPSK 11/20 and 8PSK 23/36 without: 3,746 packets, each exactly as sent. No image was built with 0.25.
 - **Range:** carrier within ±2.5 % of the symbol rate, clock within ±60 ppm.
 - **Speed:** 16 clocks per symbol with pilots, 41 without; frames without pilots that come too fast are dropped or cut off, and never reported as whole (in the simulation six modes still worked at 32 clocks and none at 28). On the B210 with its 56 MHz that is 3.5 million symbols per second with pilots and 1.27 million without; the clock can only be divided by certain numbers, and 44 is the next one above 41. Checked in simulation: the soft bits at 16 and 20 clocks with pilots and from 41 clocks on without are those of the model. The decoder in the FPGA gets less time the faster the symbols come. It holds one frame, so on long frames its time is what the buffer in front of it gives: at least 10 passes in every mode at 42 clocks per symbol, and for normal 8PSK 23/36 13 at 42 clocks, 20 at 64 and 24 at 80. It then stops early instead of losing the next frame; for 8PSK 23/36, 12 passes instead of 25 cost 0.25 dB, 15 cost 0.15 dB.
@@ -37,7 +37,7 @@ An open DVB-S2 / DVB-S2X receiver in VHDL, from radio samples to checked baseban
 
 ### 16APSK and 32APSK
 
-These need the signal level as well as the phase: the receiver measures the power of the data symbols and of the noise in every frame and places the rings accordingly. It makes no assumption about how strong the data is against the pilots, because encoders differ: GNU Radio sends both equally strong, ORI's encoder puts the outer ring at 1. The soft bits compare each symbol with all points of the constellation, four points per clock, 8 clocks per symbol for 16APSK and 12 for 32APSK, on the three multipliers that QPSK and 8PSK use anyway. The generic `APSK` leaves all this out; the receiver with the decoder in the FPGA does so.
+These need the signal level as well as the phase: the receiver measures the power of the data symbols and of the noise in every frame and places the rings accordingly. It makes no assumption about how strong the data is against the pilots, because encoders differ: GNU Radio sends both equally strong, ORI's encoder puts the outer ring at 1. The soft bits compare each symbol with all points of the constellation, four points per clock, 8 clocks per symbol for 16APSK and 12 for 32APSK, on the three multipliers that QPSK and 8PSK use anyway. With the generic `APSK = false`, the default of the receiver with the decoder in the FPGA, all this is left out.
 
 Frames lost in the exact model, 120 of each mode, 25 decoder passes, carrier off by 1 % of the symbol rate, clock by 30 ppm, phase noise 0.0015 rad per √symbol, signal from GNU Radio. "Ideal" is Table 13 of EN 302 307-1, which has 50 passes and perfect synchronisation; for short frames it allows another 0.2 to 0.3 dB:
 
@@ -84,8 +84,9 @@ The tests, the reasons for them, the commands, and the faults they found: [docs/
 
 | Chip | Codes | Logic | Memory | Multipliers | Clock |
 |---|---|---|---|---|---|
-| Spartan-6 LX150 (USRP B210) | all 34 | 23,281 LUT, 20,988 registers | 143 RAMB16 + 9 RAMB8 | 76 DSP48 | 81.9 MHz |
-| Cyclone IV E40 (bladeRF x40) | 17 short | 37,969 LE | 113 M9K | 113 of 9 bits | 90.2 MHz |
+| Spartan-6 LX150 (USRP B210) | all 34 | 23,293 LUT, 20,988 registers | 143 RAMB16 + 9 RAMB8 | 76 DSP48 | 81.5 MHz |
+| the same with 16APSK and 32APSK, buffer twice as large | all 34 | 25,364 LUT, 22,230 registers | 153 RAMB16 + 10 RAMB8 | 83 DSP48 | 82.1 MHz |
+| Cyclone IV E40 (bladeRF x40) | 17 short | 38,099 LE | 113 M9K | 113 of 9 bits | 85.1 MHz |
 
 Placed and routed without a radio around it; on the Cyclone with a quarter of the soft-bit buffer, so with fewer decoder passes at high speed. Next to the bladeRF x40's own radio logic it does not fit.
 
@@ -93,7 +94,7 @@ Placed and routed without a radio around it; on the Cyclone with a quarter of th
 
 `boards/b210/build.sh` puts the receiver into Ettus' UHD 4.9.0.1 image, on channel A. Channel B does nothing in it, to make room. Nothing is flashed; UHD loads the image over USB and unplugging the radio clears it. `dvb_b210_rx` loads it, tunes, and writes the received packets; its `test` mode sends samples from the computer through the receiver on the chip, without the antenna. It never transmits.
 
-The image uses 55,622 LUTs (60 %), 254 of 268 block RAMs and 152 of 180 multipliers. Placement is partly luck at this size. `SEED=` in front of `build.sh` changes it; the default, 3, meets the timing. The simulated wrapper, read with the host program's own code, returns every packet of three test mixes. On the chip itself, `make_test.py` samples (QPSK and 8PSK, with and without pilots, 11 dB) gave 178 of 178 packets, byte for byte as simulated, and the header readings are those of the C++ model to the last digit. Mixed with 16APSK and 32APSK, which this version cannot decode, it follows the signal and gives the QPSK and 8PSK frames in between, 121 of 121 packets.
+The image uses 55,613 LUTs (60 %), 254 of 268 block RAMs and 152 of 180 multipliers. Placement is partly luck at this size. `SEED=` in front of `build.sh` changes it; the default, 3, meets the timing. The simulated wrapper, read with the host program's own code, returns every packet of three test mixes. On the chip itself, `make_test.py` samples (QPSK and 8PSK, with and without pilots, 11 dB) gave 178 of 178 packets, byte for byte as simulated, and the header readings are those of the C++ model to the last digit. Mixed with 16APSK and 32APSK, which this version does not decode, it follows the signal and gives the QPSK and 8PSK frames in between, 121 of 121 packets.
 
 **If you built an image before the evening of 2026-12-27, build it again.** Two faults were found then: after a restart the receiver could stay blind to the signal, and ISE had built the matched filter wrongly, which cost 0.2 dB at an Es/N0 of 5 dB and 2 dB at 20 dB. [docs/testing.md](docs/testing.md#faults-found-this-way) tells the story. The live results below come from the images with both faults. The numbers for the receiver's limits do not change: they come from the model and the simulation, which did not have the filter fault.
 
@@ -116,9 +117,23 @@ The same four bursts in an earlier run, as the B210 recorded them. The left side
 
 Symbols from that recording: left as recorded, right with the tilt taken out in software by an equaliser (set with known data from the first quarter, shown on the rest; the phase follows the known data in all four). The number is signal to error. With the tilt taken out, the receiver's exact model decodes 54 of the 56 frames of 8PSK without pilots, as recorded 2.
 
+### 16APSK and 32APSK in the FPGA's own decoder
+
+`APSK=1 boards/b210/build.sh` builds the image so that its decoder takes 16APSK and 32APSK too. All 34 LDPC codes were compared bit for bit with the model and give no difference. The buffer in front of the decoder is twice as large in this version, because a long frame arrives faster the more bits a symbol has. That fills the chip: 58,251 LUTs (63 %), 259 of 268 block RAMs (96 %) and 159 of 180 multipliers (88 %); slowest path 17.3 ns of 17.9 ns with the default placement (`SEED=7`). With `SEED=3` it missed the timing, in the USB interface of Ettus' design.
+
+On the chip, with stored samples: 16 files, among them all four modulations in turn, normal 16APSK 3/4 and 32APSK 3/4, restarts and bursts out of silence. Every file gives byte for byte the same packets as the version below, where the computer corrects the errors. These samples come slowly; at the speed of the radio this image has only been simulated so far:
+
+| Normal frames with pilots | Limit in the standard | All frames right at 2 million symbols per second | at 3.5 million |
+|---|---|---|---|
+| 16APSK 3/4 | 10.21 dB | 10.6 dB | 11.6 dB |
+| 32APSK 3/4 | 12.73 dB | 13.4 dB | 14.4 dB |
+| 32APSK 5/6 | 14.28 dB | 15.4 dB | 16.4 dB |
+
+"All" means all after the first one, which only serves to find the signal. These are single runs of 6 to 8 frames at a few levels, not exact limits. The faster the symbols come, the fewer passes the decoder can make: at 3.5 million symbols per second there is time for 7 passes in 16APSK 3/4 and 5 in 32APSK 3/4, and 1 dB below the levels in the last column most of their frames were lost. With the smaller buffer (`FIFO_AB=13`) normal frames of 32APSK 5/6 overflow it at that speed: at 16.4 dB nothing came out, and even at 18 dB two of 8 frames were lost.
+
 ### Error correction on the computer: 16APSK and 32APSK
 
-`SOFT=1 boards/b210/build.sh` builds a second version of the image. It has the same demodulator, but sends the soft bits over USB, and the computer does the LDPC and BCH decoding. That halves the block RAM in the FPGA and adds 16APSK and 32APSK. `dvb_b210_rx` works with both images and notices by itself which one is loaded. The image uses 48,751 LUTs (53 %), 122 block RAMs (45 %) and 154 multipliers (86 %); slowest path 17.2 ns of 17.9 ns with the default placement (`SEED=7`). An unlucky placement can miss the timing, so far always in the USB interface of Ettus' design; `build.sh` then sets the image aside.
+`SOFT=1 boards/b210/build.sh` builds another version of the image. It has the same demodulator, but sends the soft bits over USB, and the computer does the LDPC and BCH decoding. That halves the block RAM in the FPGA, takes 16APSK and 32APSK, and leaves time for all 25 decoder passes. `dvb_b210_rx` works with all three images and notices by itself which one is loaded. The image uses 48,751 LUTs (53 %), 122 block RAMs (45 %) and 154 multipliers (86 %); slowest path 17.2 ns of 17.9 ns with the default placement (`SEED=7`). An unlucky placement can miss the timing, so far always in the USB interface of Ettus' design; `build.sh` then sets the image aside.
 
 The decoder on the computer (`decoder/soft_fec.hpp`, plain C++ with the compiler's vector types) gives the same bits as the VHDL decoder's model, frame by frame, and does 4.4 million symbols per second on one core of the laptop used here in the worst case (32APSK normal frames, all 25 passes), 18 million when the signal is good. That needs `-march=native` when compiling: without it the compiler uses only the oldest vector instructions, the result is the same, but nine times slower and too slow for a weak 32APSK signal above 0.48 million symbols per second. The words on USB are numbered; if some are lost, the frame is dropped, never patched together.
 
@@ -209,7 +224,7 @@ Two things to know if you write your own:
 - The model's code words equal GNU Radio's for all 34 codes.
 - Faults put in on purpose are found.
 
-Not there yet: 16APSK and 32APSK in the FPGA's own decoder and without pilots, 64APSK and up, VL-SNR and the other S2X codes, the S2X roll-offs 0.05 to 0.15, changing the roll-off while running, streams with several inputs.
+Not there yet: 16APSK and 32APSK without pilots, 64APSK and up, VL-SNR and the other S2X codes, the S2X roll-offs 0.05 to 0.15, changing the roll-off while running, streams with several inputs.
 
 ## Additions to ORI's encoder
 
