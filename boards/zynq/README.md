@@ -10,7 +10,9 @@ The receiver for radios with a Zynq-7020 and an AD9361, first of all the [PlutoS
 | `dvb_axis.xdc` | constraints for its two clocks |
 | `place.tcl` | place and route with Vivado, for size and speed. Not tried yet |
 | `sim_axis.cpp`, `check_axis_rx.py`, `check_axis.py` | the whole block in simulation, against the frames sent and, for soft bits, against the model |
-| `tb_cdc_reset.vhd` | the buffer between the two clocks, with resets at any moment |
+| `run_protocol_tests.sh` | the connections alone, in seconds: AXI4-Stream and AXI4-Lite rules, overrun, restart (`tb_axis_protocol.vhd`), and the buffer between the two clocks with resets at any moment (`tb_cdc_reset.vhd`) |
+| `dvb_stream.cpp`, `test_stream.py` | program for the ARM side: words from a file, pipe or device in, transport stream to a pipe or by UDP out. Tested on a PC only |
+| [`plutosky-r2.md`](plutosky-r2.md) | how the block would go into the PlutoSky R2's design: where, which addresses, interrupt and sample rates |
 
 ## The block
 
@@ -25,6 +27,14 @@ With `SOFT_MODE = true` it leaves out the decoder and gives soft bits instead.
 At 100 MHz the receiver takes up to 6.25 million symbols per second when all frames have pilots (16 clocks per symbol). Whether the design reaches 100 MHz on this chip is an estimate until it has been placed and routed.
 
 ## Simulation
+
+```sh
+bash boards/zynq/run_protocol_tests.sh          # needs only GHDL
+```
+
+Five faults were put into copies of the block on purpose, among them a missing TLAST and a second read taken too early. The test notices all five. It also found a real one: after a restart while the DMA stood still, the open frame was not ended. That is corrected.
+
+The whole receiver:
 
 From the top folder, after `get-ori.sh` and compiling the model (see the main README):
 

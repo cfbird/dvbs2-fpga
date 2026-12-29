@@ -355,7 +355,7 @@ begin
         -- Core reset counter (127 clocks, matching B210)
         if do_soft_rst = '1' then rc <= (others => '1');
         elsif rc /= 0 then rc <= rc - 1; end if;
-        if rc /= 0 then core_rst <= '1'; else core_rst <= '0'; end if;
+        if rc /= 0 or (core_rst = '1' and in_pkt = '1') then core_rst <= '1'; else core_rst <= '0'; end if;      -- in_pkt: the open frame still needs its last word, the output is blocked
 
         -- Output packer -> output FIFO (33-bit: tlast & tdata)
         wp_n := owp; rp_n := orp;
