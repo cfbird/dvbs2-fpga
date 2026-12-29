@@ -291,4 +291,4 @@ The GHDL simulations are slow, about a minute per 100,000 clocks; the fast ones 
 
 ## Sources and licence
 
-[CERN-OHL-W-2.0](LICENSE), the same as ORI's encoder. The DVB-S2 tables are ORI's; the S2X tables came from [gr-dvbs2rx](https://github.com/igorauad/gr-dvbs2rx), which copied them from EN 302 307-2, and were compared with the standard again. The dummy frame patch builds on tdang08's pull request. The UHD patch changes Ettus' FPGA code and is under its licence (LGPL-3.0).
+[CERN-OHL-W-2.0](LICENSE), the same as ORI's encoder. The Linux driver in `boards/zynq/linux` is a kernel module and therefore [GPL-2.0-only](https://spdx.org/licenses/GPL-2.0-only.html). The DVB-S2 tables are ORI's; the S2X tables came from [gr-dvbs2rx](https://github.com/igorauad/gr-dvbs2rx), which copied them from EN 302 307-2, and were compared with the standard again. The dummy frame patch builds on tdang08's pull request. The UHD patch changes Ettus' FPGA code and is under its licence (LGPL-3.0).

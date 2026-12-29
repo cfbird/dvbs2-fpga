@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+
+/ {
+	fragment@0 {
+		target-path = "/fpga-axi@0";
+		__overlay__ {
+			dvb_axis: dvb-axis@7c440000 {
+				compatible = "dvbs2,dvb-axis-1.0";
+				reg = <0x7c440000 0x40>;
+				dmas = <&dvb_rx_dma 0>;
+				dma-names = "rx";
+			};
+
+			dvb_rx_dma: dma-controller@7c450000 {
+				compatible = "adi,axi-dmac-1.00.a";
+				reg = <0x7c450000 0x1000>;
+				interrupt-parent = <&intc>;
+				interrupts = <0 58 4>;
+				clocks = <&clkc 16>;
+				#dma-cells = <1>;
+
+				adi,channels {
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					dma-channel@0 {
+						reg = <0>;
+						adi,source-bus-width = <32>;
+						adi,source-bus-type = <1>;
+						adi,destination-bus-width = <64>;
+						adi,destination-bus-type = <0>;
+					};
+				};
+			};
+		};
+	};
+};
