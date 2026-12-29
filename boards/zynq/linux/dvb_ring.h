@@ -3,7 +3,12 @@
 #define DVB_RING_H
 
 #define DVB_RING_SLOTS 16
-#define DVB_RING_DMA_TARGET 8
+/*
+ * Not more than 4: axi_dmac numbers its transfers with two bits, and neither the
+ * core nor its Linux driver keeps a fifth from getting the number of one that is
+ * still open.  Then lengths and completions of very short transfers get mixed up.
+ */
+#define DVB_RING_DMA_TARGET 4
 #define DVB_RING_FRAME_SIZE 65536U
 
 enum dvb_ring_state {

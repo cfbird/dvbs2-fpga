@@ -6,9 +6,9 @@
 	fragment@0 {
 		target-path = "/fpga-axi@0";
 		__overlay__ {
-			dvb_axis: dvb-axis@7c440000 {
+			dvb_axis: dvb-axis@7c460000 {
 				compatible = "dvbs2,dvb-axis-1.0";
-				reg = <0x7c440000 0x40>;
+				reg = <0x7c460000 0x40>;
 				dmas = <&dvb_rx_dma 0>;
 				dma-names = "rx";
 			};
@@ -18,7 +18,7 @@
 				reg = <0x7c450000 0x1000>;
 				interrupt-parent = <&intc>;
 				interrupts = <0 58 4>;
-				clocks = <&clkc 16>;
+				clocks = <&clkc 15>;
 				#dma-cells = <1>;
 
 				adi,channels {

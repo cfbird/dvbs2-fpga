@@ -7,7 +7,7 @@ module tb_selftest;
   wire w_clk = clk, w_rstn = rstn;
   selftest_wrapper dut (.FIXED_IO_ps_clk(w_clk), .FIXED_IO_ps_porb(w_rstn), .FIXED_IO_ps_srstb(w_rstn));
   `define PS dut.selftest_i.ps.inst
-  localparam RX = 32'h7C440000, DMA = 32'h7C450000, FROM = 32'h3C000000, TO = 32'h3E000000;      // the same as in selftest_run.cpp
+  localparam RX = 32'h7C460000, DMA = 32'h7C450000, FROM = 32'h3C000000, TO = 32'h3E000000;      // the same as in selftest_run.cpp
   reg [1023:0] hex, out; integer bytes, frames, f, fo, i, wait_us; reg [31:0] v; reg [1:0] r; reg quiet; reg [4095:0] w; integer len;
   task wr(input [31:0] a, input [31:0] d); begin `PS.write_data(a, 4, d, r); if (r != 0) begin $display("FAIL write %h: answer %0d", a, r); $finish; end end endtask
   task rd(input [31:0] a, output [31:0] d); begin `PS.read_data(a, 4, d, r); if (r != 0) begin $display("FAIL read %h: answer %0d", a, r); $finish; end end endtask

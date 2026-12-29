@@ -41,7 +41,7 @@ connect_bd_intf_net [get_bd_intf_pins rx/m_axis]        [get_bd_intf_pins dma/S_
 connect_bd_intf_net [get_bd_intf_pins dma/M_AXI_MM2S]   [get_bd_intf_pins mem/S00_AXI]
 connect_bd_intf_net [get_bd_intf_pins dma/M_AXI_S2MM]   [get_bd_intf_pins mem/S01_AXI]
 connect_bd_intf_net [get_bd_intf_pins mem/M00_AXI]      [get_bd_intf_pins ps/S_AXI_HP0]
-assign_bd_address -offset 0x7C440000 -range 4K [get_bd_addr_segs rx/s_axi/reg0]
+assign_bd_address -offset 0x7C460000 -range 4K [get_bd_addr_segs rx/s_axi/reg0]
 assign_bd_address -offset 0x7C450000 -range 64K [get_bd_addr_segs dma/S_AXI_LITE/Reg]
 assign_bd_address
 # the size of the memory is built into the way from the DMA: with less than 1 GB here the DMA would refuse the addresses of selftest_run.cpp

@@ -1,60 +1,43 @@
-# PlutoSky R2 integration recipe
+# The receiver in the PlutoSky R2's own design
 
-**A plan from the documents, not a report: nothing here has been built or tried yet.**
+**Built with Vivado, meets the timing, checked in simulation in parts. Not tried on a board yet.**
 
-Target the [`matsvandamme/plutosky-r2-fpga-devkit`](https://github.com/matsvandamme/plutosky-r2-fpga-devkit) design, not the vendor's
-bare-metal AD936X example. It builds the whole SD-booted system and documents
-Vivado 2022.2. Sources inspected at devkit commit
-`2699741dd8005f2f7b25984767d87c49bf2b20e7` and vendor commit
-`5213c01276df68c81eeb635c9c0b8a7ac25df85c`.
+Target is the design of the [`matsvandamme/plutosky-r2-fpga-devkit`](https://github.com/matsvandamme/plutosky-r2-fpga-devkit) (looked at in commit
+`2699741`), not the vendor's bare-metal AD936X example: it builds the whole system that starts from the SD card, with Vivado 2022.2. The kit takes
+the FPGA part from the vendor's repository; that is Analog Devices' `hdl`, branch `plutosdr-fw-v038_m2k-fw-v032`, with four files in `projects/pluto` changed.
 
-## Tap and clocks
+## What is added
 
-Keep the existing radio path intact and fan RX1 out in parallel:
+[`r2/dvb_receiver.tcl`](r2/dvb_receiver.tcl) goes to the end of `projects/pluto/system_bd.tcl`. The radio path stays as it is; receive channel 1 goes to
+the receiver as well:
 
 ```
-axi_ad9361 -> rx_fir_decimator -> cpack -> axi_ad9361_adc_dma (unchanged)
-                                  |
-                                  +-> dvb_axis -> new axi_dmac -> HP0 -> DDR
+axi_ad9361 -> rx_fir_decimator -> cpack -> axi_ad9361_adc_dma        as before
+                               |
+                               +-> dvb_axis -> new axi_dmac -> HP0 -> memory
 ```
 
-Connect `dvb_axis/s_axis_tdata` to
-`{rx_fir_decimator/data_out_1, rx_fir_decimator/data_out_0}` (Q in bits 31:16,
-I in 15:0), `s_axis_tvalid` to `valid_out_0` qualified by the RX1 enables,
-`s_axis_aclk` to `axi_ad9361/l_clk`, and `s_axis_aresetn` to the inverse of
-`axi_ad9361/rst`. Do not break any existing `cpack` connection.
-
-Connect the wrapper's `aclk` and DMA AXI-Lite/memory clocks to `sys_cpu_clk`
-(100 MHz), and both wrapper/DMA resets to `sys_cpu_resetn`. The sample and CPU
-clocks need no fixed ratio because `dvb_cdc_fifo` crosses between them.
-
-Package the VHDL with its AXI4-Lite and AXI4-Stream interfaces in IP-XACT (or
-make equivalent module-reference connections). Allocate:
-
-| Function | Suggested resource |
+| Function | Where |
 |---|---|
-| `dvb_axis` control, 64 bytes | `0x7c440000` |
-| new `axi_dmac` registers | `0x7c450000` |
-| DMA DDR port | `S_AXI_HP0` |
-| DMA interrupt | `ps-14`, device-tree SPI 58, level-high |
+| new `axi_dmac`, registers | `0x7c450000` |
+| `dvb_axis`, registers, 64 bytes | `0x7c460000` |
+| way to the memory | `S_AXI_HP0` (the radio uses HP1 and HP2) |
+| interrupt | `ps-14`, in the device tree SPI 58, level high |
 
-The existing design uses HP1/HP2, ps-11/12/13/15, and addresses through
-`0x7c43xxxx`. Add matching device-tree nodes; do not move existing radio
-nodes. The new DMA is not the radio's `cf-ad9361-lpc` channel.
+`0x7c440000` stays free: Analog Devices' own Pluto design has `axi_tdd` there.
 
-Use ADI `axi_dmac` with `DMA_TYPE_SRC=1` (AXIS), `DMA_TYPE_DEST=0` (memory),
-`DMA_DATA_WIDTH_SRC=32`, `CYCLIC=0`, `SYNC_TRANSFER_START=0`, and
-`AXIS_TUSER_SYNC=0`. Tie stream `strb` and `keep` high and `user`, `id`, and
-`dest` low. The wrapper already supplies 32-bit data, `tkeep=1111`, and TLAST;
-no 64-bit converter is needed.
+- **Samples** come as 16 bits with sign, I in the low half, at most every second clock of `axi_ad9361/l_clk` (up to 250 MHz). They come whether or not a
+  program has opened the radio: the driver sets the format when it starts, and the channel enables act only on `cpack`. So `tvalid` is not combined with them.
+- **Level:** the converter's full scale is 2,048 here. In simulation the receiver decodes the same with an average level from 25 to 6,000.
+- **Frames:** every frame ends with TLAST, which ends the DMA's transfer early; the DMA reports the true length. Without a waiting transfer the receiver
+  stops, drops whole frames and counts them, and keeps its lock on the signal.
+- **After a change of the sample rate** write 1 to register `0x00`: the radio's clock can glitch while it changes.
 
-Queue 64 KiB per frame: soft output needs at most 64,800 data bytes plus its
-header. TLAST defines the real transfer length; the programmed length is only
-an upper bound. Enable and handle partial-length reporting, including type-5
-abort packets. A small driver must expose those exact bytes as a character
-device for `dvb_stream`; the devkit does not already contain that driver.
-The wrapper has no interrupt or timestamps. Use the DMAC interrupt for buffer
-completion. TUSER/sync is unnecessary when disabled as above.
+[`r2/device-tree.patch`](r2/device-tree.patch) adds the two blocks to the kit's device tree. The kit's kernel has no run-time overlays, so
+`linux/dvb_dma-overlay.dts` is not for this board. No kernel setting has to change; `linux/` has the driver.
+
+[`r2/boot-headers.patch`](r2/boot-headers.patch) adds the two address ranges to the headers of the kit's first boot loader. Without it the kit's check stops
+the build. Vitis is not needed: the settings of processor and memory come from the FPGA design each time.
 
 ## Sample rate
 
@@ -70,16 +53,45 @@ converter rate `2 * Rs` with the fabric filter bypassed. Direct AD9361 rate
 clock-chain constraints permit it. Existing driver choices are only converter
 rate and converter rate/8; arbitrary fabric factors are not available.
 
-## Build and boot cautions
+## Build
 
-The published default devkit design uses 12,717 LUTs and 94/220 DSP48s; no
-full BRAM report was found in the repository. A new implementation report is
-required after adding the receiver. Keep the devkit's patch `0025` so an unused
-10 MHz input leaves the 40 MHz reference free-running.
+With the kit set up as its documentation says, Vivado 2022.2, from the top of this repository:
 
-Only write a new `BOOT.bin` and matching kernel/device tree to the SD card.
-Leave QSPI untouched; QSPI boot (`1 0`) remains the factory recovery path.
-This recipe has not been run through Vivado or tested on hardware.
+```bash
+cd boards/zynq && vivado -mode batch -source package_ip.tcl && cd ../..        # makes build/ip
+KIT=/path/to/plutosky-r2-fpga-devkit
+(cd $KIT && ./devkit setup --target factory)                                    # the kit fetches the board's FPGA design
+echo "source $PWD/boards/zynq/r2/dvb_receiver.tcl" >> $KIT/firmware/src/hdl/projects/pluto/system_bd.tcl
+git -C $KIT apply $PWD/boards/zynq/r2/device-tree.patch $PWD/boards/zynq/r2/boot-headers.patch
+(cd $KIT && ./devkit build --target factory)                                    # Vivado, makes system_top.xsa
+(cd $KIT && ./devkit setup && ./devkit build --xsa firmware/src/hdl/projects/pluto/system_top.xsa)    # BOOT.bin, Linux, device tree
+```
+
+`./devkit setup --target factory` makes the FPGA folder anew, so add the `source` line again after it. If the kit has built its FPGA design before,
+delete the Vivado project first, as the kit's page "Add your own logic to the FPGA" says. The FPGA part of these steps has been built, and the kit's check of the
+boot headers accepts the result; the last line has not been run yet.
+
+Result with the kit's commit `2699741`:
+
+| | without receiver | with receiver | chip |
+|---|---|---|---|
+| LUT | 12,718 (24 %) | 37,820 (71 %) | 53,200 |
+| block RAM | 2 (1 %) | 88.5 (63 %) | 140 |
+| DSP | 94 (43 %) | 153 (70 %) | 220 |
+| worst slack, whole design | +0.100 ns | +0.100 ns | |
+| worst slack, 100 MHz clock (receiver) | +0.663 ns | +0.594 ns | |
+| worst slack, 250 MHz clock (radio) | +0.336 ns | +0.232 ns | |
+
+The plain design agrees with the numbers the kit publishes (12,717 LUT, +0.100 ns, a path of the Ethernet connection in both). With the receiver 95 % of the slices
+hold something, so not much more fits without effort. The settings of processor and memory (`ps7_init.c`) are the same in both, line by line.
+
+Every clock is defined in this result; look at that first when you build it yourself: without the two `create_clock` lines for the processor's clocks Vivado reports good timing and has not looked at the receiver at all.
+
+## Start it
+
+Only write a new `BOOT.bin` with matching kernel and device tree to a second SD card, and keep the working one. Do not load only the FPGA part on the
+running board: Linux is using the radio and the Ethernet connection in it at that moment. Leave the QSPI memory
+untouched; it holds the factory system. Keep the kit's patch `0025`, so that the 40 MHz reference runs free without a 10 MHz input.
 
 ## Before the first power-on
 

@@ -43,8 +43,8 @@ int main(int ac, char** a) {
     reg* port = map(0xF8008000, 4096);                                                  // set by the boot loader, not by this design: width of the memory port HP0
     if ((port[0] | port[0x14 / 4]) & 1) { fprintf(stderr, "the memory port HP0 is set to 32 bits, the design needs 64 (F8008000, F8008014)\n"); return 1; }
 #endif
-    rx = map(0x7C440000, 4096); dma = map(0x7C450000, 4096); reg* in = map(base, half); reg* out = map(to, half);
-    if (rx[1] >> 24 != 0xD5) { fprintf(stderr, "no receiver at 7C440000 (%08x): is selftest.bit.bin loaded?\n", rx[1]); return 1; }
+    rx = map(0x7C460000, 4096); dma = map(0x7C450000, 4096); reg* in = map(base, half); reg* out = map(to, half);
+    if (rx[1] >> 24 != 0xD5) { fprintf(stderr, "no receiver at 7C460000 (%08x): is selftest.bit.bin loaded?\n", rx[1]); return 1; }
     // An earlier run may have been broken off: stop everything, then empty the receiver's output, which a restart does not
     rx[0] = 25u << 8 | 1; dma_reset(); dma_start(S2MM_CR);
     for (int i = 0; i < 16; i++) { dma[S2MM_TO] = to; dma[S2MM_BYTES] = slot; usleep(200); if (!(dma[S2MM_SR] & DONE)) break; dma[S2MM_SR] = DONE; }

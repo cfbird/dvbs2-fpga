@@ -203,19 +203,20 @@ static void deterministic_tests(void)
 {
 	struct model *model = calloc(1, sizeof(*model));
 	struct dvb_ring invalid;
+	const unsigned int waiting = DVB_RING_SLOTS - DVB_RING_DMA_TARGET;
 	unsigned int i;
 
 	assert(model);
 	model_init(model, 1);
-	for (i = 0; i < DVB_RING_DMA_TARGET; i++)
+	for (i = 0; i < waiting; i++)
 		complete_one(model, 100 + i);
-	assert(model->ring.ready_count == DVB_RING_DMA_TARGET);
+	assert(model->ring.ready_count == waiting);
 	assert(model->ring.dropped_frames == 0);
 	complete_one(model, DVB_RING_FRAME_SIZE);
 	assert(model->ring.dropped_frames == 1);
 	for (i = 0; i < DVB_RING_SLOTS * 3; i++)
 		complete_one(model, 200 + i);
-	assert(model->ring.ready_count == DVB_RING_DMA_TARGET);
+	assert(model->ring.ready_count == waiting);
 	assert(model->ring.dropped_frames == 1 + DVB_RING_SLOTS * 3);
 	while (model->expected_count)
 		read_random(model);

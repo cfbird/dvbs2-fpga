@@ -2,7 +2,7 @@
 
 The receiver for radios with a Zynq-7020 and an AD9361, first of all the [PlutoSky R2](https://github.com/OpenSourceSDRLab/PlutoSky-R2) (XC7Z020-2CLG484I). Samples from the radio go in, checked baseband frames come out in the memory of the ARM processor: QPSK to 32APSK, with pilots.
 
-**Work in progress. Vivado places and routes it and it meets the timing, but it has run in simulation only, never on a Zynq.**
+**Work in progress. Vivado places and routes it, alone and inside the PlutoSky R2's own design, and it meets the timing. It has run in simulation only, never on a Zynq.**
 
 | File | Contents |
 |---|---|
@@ -16,7 +16,8 @@ The receiver for radios with a Zynq-7020 and an AD9361, first of all the [PlutoS
 | `run_protocol_tests.sh` | the connections alone, in seconds: AXI4-Stream and AXI4-Lite rules, overrun, restart (`tb_axis_protocol.vhd`), and the buffer between the two clocks with resets at any moment (`tb_cdc_reset.vhd`) |
 | `dvb_stream.cpp`, `test_stream.py` | program for the ARM side: words from a file, pipe or device in, transport stream to a pipe or by UDP out. Tested on a PC only |
 | [`linux/`](linux/) | Linux driver: hands the frames from the DMA to a program as `/dev/dvb_words`, and the registers as files. Compiled, never loaded |
-| [`plutosky-r2.md`](plutosky-r2.md) | how the block would go into the PlutoSky R2's design: where, which addresses, interrupt and sample rates |
+| [`r2/`](r2/) | for the PlutoSky R2: `dvb_receiver.tcl` adds the receiver to the board's own FPGA design; `device-tree.patch` and `boot-headers.patch` tell Linux and the boot loader about it; `sim_dma.sh` simulates its DMA with our frames |
+| [`plutosky-r2.md`](plutosky-r2.md) | what is added there, which addresses and interrupt, sample rates, what to watch |
 
 ## The block
 
@@ -43,9 +44,11 @@ Vivado 2022.2, placed and routed for the XC7Z020-2, the block alone:
 
 143 MHz is just missed (by 0.2 ns).
 
+Inside the PlutoSky R2's own design, next to the radio: 37,820 LUT (71 %), 88.5 block RAMs (63 %) and 153 DSP (70 %) for everything, timing met. See [`plutosky-r2.md`](plutosky-r2.md).
+
 ## Self-test design
 
-`selftest.tcl` builds a complete design from the processor, Xilinx's DMA and the receiver. Stored samples go from memory through the receiver, and the frames come back into memory. The radio is not part of it, so it neither sends nor receives. In simulation with Xilinx's model of the processor, 7 of 8 frames arrive in memory bit for bit, also after a first run that was broken off; the receiver misses the first frame while it locks on. It meets the timing at 100 MHz with 28,817 LUT (54 %), 87.5 block RAMs (63 %) and 59 DSP (27 %).
+`selftest.tcl` builds a complete design from the processor, Xilinx's DMA and the receiver. Stored samples go from memory through the receiver, and the frames come back into memory. The radio is not part of it, so it neither sends nor receives. In simulation with Xilinx's model of the processor, 7 of 8 frames arrive in memory bit for bit, also after a first run that was broken off; the receiver misses the first frame while it locks on. It meets the timing at 100 MHz with 28,831 LUT (54 %), 87.5 block RAMs (63 %) and 59 DSP (27 %).
 
 ```sh
 vivado -mode batch -source boards/zynq/package_ip.tcl      # first: the IP block

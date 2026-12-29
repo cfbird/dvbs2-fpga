@@ -1,0 +1,46 @@
+SPDX-License-Identifier: GPL-2.0-only
+
+The DVB-S2 receiver in the device tree of github.com/matsvandamme/plutosky-r2-fpga-devkit (made against 2699741).
+In the kit:  git apply .../boards/zynq/r2/device-tree.patch
+
+--- a/firmware-modern/dts/zynq-pluto-sdr-fishball-r2.dts
++++ b/firmware-modern/dts/zynq-pluto-sdr-fishball-r2.dts
+@@ -118,3 +118,38 @@
+ &usb0 {
+ 	xlnx,phy-reset-gpio = <&gpio0 46 0>;
+ };
++
++/*
++ * DVB-S2 receiver (dvbs2-fpga, boards/zynq/r2/dvb_receiver.tcl) and the DMA that takes its frames to memory.
++ * Both run on FCLK_CLK0, clock 15.  This kernel has no run-time overlays, so the nodes stand here.
++ */
++&fpga_axi {
++	dvb_rx_dma: dma-controller@7c450000 {
++		compatible = "adi,axi-dmac-1.00.a";
++		reg = <0x7c450000 0x1000>;
++		interrupt-parent = <&intc>;
++		interrupts = <0 58 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&clkc 15>;
++		#dma-cells = <1>;
++
++		adi,channels {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			dma-channel@0 {
++				reg = <0>;
++				adi,source-bus-width = <32>;
++				adi,source-bus-type = <1>;
++				adi,destination-bus-width = <64>;
++				adi,destination-bus-type = <0>;
++			};
++		};
++	};
++
++	dvb_axis: dvb-axis@7c460000 {
++		compatible = "dvbs2,dvb-axis-1.0";
++		reg = <0x7c460000 0x40>;
++		dmas = <&dvb_rx_dma 0>;
++		dma-names = "rx";
++	};
++};

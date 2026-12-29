@@ -26,8 +26,11 @@ These findings are from that exact
   and says so once in the kernel log.
 * An early transfer completes its descriptor. `axi_dmac_transfer_done()` moves
   the following active descriptor to the head; it does not cancel or merge the
-  queue. SOT/EOT handling starts queued work. Eight descriptors are kept
+  queue. SOT/EOT handling starts queued work. Four descriptors are kept
   submitted, so the next one does not wait for this driver's completion callback.
+  Not more: the core numbers transfers with two bits and does not keep a fifth
+  from reusing the number of an open one. In simulation eight very short frames
+  in a row then came out with wrong lengths; with four they were right.
 * **ASSUMED FPGA restriction:** instantiate this DMAC without hardware scatter
   gather. In this ADI revision `axi_dmac_compute_residue()` returns immediately
   for `hw_sg`, so that branch cannot provide the required short length. The
@@ -52,6 +55,7 @@ make KDIR="$KDIR" ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j4
 build on the board, omit `ARCH` and `CROSS_COMPILE` and use the running kernel's
 headers. Do not load the x86 test module on the board.
 
+(On the PlutoSky R2 use `../r2/device-tree.patch` instead; its kernel has no overlays.)
 Compile the devicetree overlay with `dtc -@`; alternatively merge the two nodes
 under the base tree's `fpga_axi` node. The base tree must supply `intc` and
 `clkc`. Install and apply the overlay using the board's normal boot flow, then
@@ -77,8 +81,8 @@ g++ -O2 -std=c++17 ../dvb_stream.cpp -o dvb_stream
   `ENODEV` and `poll()` reports `POLLHUP`/`POLLERR`.
 * Opening the device throws away the frames that were waiting, so that a new
   reader starts with new ones. They count as dropped.
-* Sixteen coherent 64 KiB buffers are allocated. Eight are normally queued to
-  DMA and up to eight hold completed frames. A frame being read is owned by the
+* Sixteen coherent 64 KiB buffers are allocated. Four are normally queued to
+  DMA and up to twelve hold completed frames. A frame being read is owned by the
   reader and is never dropped underneath it.
 * If no free slot remains, the newly completed **whole frame** is discarded,
   `dropped_frames` increases, and that slot is immediately returned to DMA.

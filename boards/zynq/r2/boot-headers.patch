@@ -1,0 +1,24 @@
+The two new blocks in the address list that the kit (plutosky-r2-fpga-devkit, 2699741) compiles its first boot loader with.
+Its hwcheck.py refuses to build when a block of the FPGA design is missing there.  The boot loader does not use them; the settings
+of processor and memory come from the FPGA design (ps7_init.c in the .xsa).
+In the kit:  git apply .../boards/zynq/r2/boot-headers.patch
+
+--- a/firmware/fsbl/generated/xparameters.h
++++ b/firmware/fsbl/generated/xparameters.h
+@@ -141,6 +141,16 @@
+ #define XPAR_AXI_AD9361_DAC_DMA_HIGHADDR 0x7C420FFF
+ 
+ 
++/* Peripheral Definitions for peripheral DVB_DMA */
++#define XPAR_DVB_DMA_BASEADDR 0x7C450000
++#define XPAR_DVB_DMA_HIGHADDR 0x7C450FFF
++
++
++/* Peripheral Definitions for peripheral DVB_RX */
++#define XPAR_DVB_RX_BASEADDR 0x7C460000
++#define XPAR_DVB_RX_HIGHADDR 0x7C460FFF
++
++
+ /* Peripheral Definitions for peripheral PS7_AFI_0 */
+ #define XPAR_PS7_AFI_0_S_AXI_BASEADDR 0xF8008000
+ #define XPAR_PS7_AFI_0_S_AXI_HIGHADDR 0xF8008FFF
