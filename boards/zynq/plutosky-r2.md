@@ -1,6 +1,6 @@
 # The receiver in the PlutoSky R2's own design
 
-**Built with Vivado, meets the timing, checked in simulation in parts. Not tried on a board yet.**
+**Built with Vivado, meets the timing, checked in simulation in parts. The boot files start Linux in an emulator, without radio and FPGA. Not tried on a board yet.**
 
 Target is the design of the [`matsvandamme/plutosky-r2-fpga-devkit`](https://github.com/matsvandamme/plutosky-r2-fpga-devkit) (looked at in commit
 `2699741`), not the vendor's bare-metal AD936X example: it builds the whole system that starts from the SD card, with Vivado 2022.2. The kit takes
@@ -78,6 +78,9 @@ K=$KIT/firmware-modern/src/linux; X="ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
 make -C $K $X modules -j$(nproc)                                                # makes Module.symvers; uImage stays as it is
 make -C boards/zynq/linux $X KDIR=$K                                            # dvb_dma.ko
 ```
+
+**Test without a board:** QEMU's `xilinx-zynq-a9` starts these files from a card image: U-Boot, this kernel with this device tree, the kit's Debian (release v0.3), and
+`dvb_dma.ko` loads. QEMU has no radio, no Ethernet chip and no FPGA; it answers reads from there with 0.
 
 Result with the kit's commit `2699741`:
 

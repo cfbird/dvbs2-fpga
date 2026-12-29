@@ -375,7 +375,7 @@ DVB_REG_ATTR(status, 0x04);
 DVB_REG_ATTR(fcw, 0x08);
 DVB_REG_ATTR(rate, 0x0c);
 DVB_REG_ATTR(likelihood, 0x10);
-DVB_REG_ATTR(power, 0x14);
+DVB_REG_ATTR(signal_power, 0x14); /* "power" is the PM core's directory */
 DVB_REG_ATTR(scale, 0x18);
 DVB_REG_ATTR(header_count, 0x1c);
 DVB_REG_ATTR(missed_headers, 0x20);
@@ -416,7 +416,7 @@ static struct attribute *dvb_attrs[] = {
 	&dvb_attr_fcw.dev_attr.attr,
 	&dvb_attr_rate.dev_attr.attr,
 	&dvb_attr_likelihood.dev_attr.attr,
-	&dvb_attr_power.dev_attr.attr,
+	&dvb_attr_signal_power.dev_attr.attr,
 	&dvb_attr_scale.dev_attr.attr,
 	&dvb_attr_header_count.dev_attr.attr,
 	&dvb_attr_missed_headers.dev_attr.attr,

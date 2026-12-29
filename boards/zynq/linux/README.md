@@ -102,7 +102,8 @@ read-only registers cannot be written, shell tools need no UAPI header, and
 `control` rejects every undefined bit. Files are under
 `/sys/class/dvb_words/dvb_words/`:
 
-`control` (RW), `status`, `fcw`, `rate`, `likelihood`, `power`, `scale`,
+`control` (RW), `status`, `fcw`, `rate`, `likelihood`,
+`signal_power`, `scale`,
 `header_count`, `missed_headers`, `receiver_overruns`, `cdc_drops`,
 `fpga_frames`, `last_frame`, and `stats`.
 
@@ -135,11 +136,12 @@ clang -std=c11 -O1 -g -Wall -Wextra -Werror -pthread \
 TSAN_OPTIONS=halt_on_error=1 ./test_ring_tsan_clang
 ```
 
-The pure header has no kernel calls; these tests do not test the kernel's wait
-queues, MMIO, coherent allocation, IRQ path, `copy_to_user`, or teardown. Actual
-ARM/6.12 compilation, DT binding, DMAC capability detection, TLAST lengths,
-back-to-back hardware frames, restart aborts, throughput, and removal on Zynq
-remain board tests.
+The pure header has no kernel calls. The whole driver is tested in `test/`, in the
+devkit's 6.12 kernel in QEMU with a stand-in for the DMA: waiting, reading,
+removal under a reader. It passes there, also in a kernel with lock, memory and DMA
+checks switched on (lockdep, KASAN, DMA-API debug). DMAC capability detection, TLAST
+lengths, back-to-back hardware frames, restart aborts and throughput remain board
+tests.
 
 ## First five board commands (receive only)
 

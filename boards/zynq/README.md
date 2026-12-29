@@ -15,7 +15,7 @@ The receiver for radios with a Zynq-7020 and an AD9361, first of all the [PlutoS
 | `sim_axis.cpp`, `check_axis_rx.py`, `check_axis.py` | the whole block in simulation, against the frames sent and, for soft bits, against the model |
 | `run_protocol_tests.sh` | the connections alone, in seconds: AXI4-Stream and AXI4-Lite rules, overrun, restart (`tb_axis_protocol.vhd`), and the buffer between the two clocks with resets at any moment (`tb_cdc_reset.vhd`) |
 | `dvb_stream.cpp`, `test_stream.py` | program for the ARM side: words from a file, pipe or device in, transport stream to a pipe or by UDP out. Tested on a PC only |
-| [`linux/`](linux/) | Linux driver: hands the frames from the DMA to a program as `/dev/dvb_words`, and the registers as files. Compiled, never loaded |
+| [`linux/`](linux/) | Linux driver: hands the frames from the DMA to a program as `/dev/dvb_words`, and the registers as files. Tested in the PlutoSky R2's kernel in an emulator, never on a board |
 | [`r2/`](r2/) | for the PlutoSky R2: `dvb_receiver.tcl` adds the receiver to the board's own FPGA design; `device-tree.patch` and `boot-headers.patch` tell Linux and the boot loader about it; `sim_dma.sh` simulates its DMA with our frames |
 | [`plutosky-r2.md`](plutosky-r2.md) | what is added there, which addresses and interrupt, sample rates, what to watch |
 
