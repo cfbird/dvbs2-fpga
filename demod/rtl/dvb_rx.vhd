@@ -3,7 +3,7 @@
 -- Every frame may have another mode.  Clocks per symbol needed with LANES = 5: 16 if all frames have pilots, otherwise 41; the decoder uses whatever time the frames leave it (at most MAX_ITER iterations).
 library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
 entity dvb_rx is
-  generic (LANES : positive := 5; P : positive := 18; FIFO_AB : positive := 13; APSK : boolean := false);
+  generic (LANES : positive := 5; P : positive := 18; FIFO_AB : positive := 13; APSK : boolean := false; PILOTS_ONLY : boolean := false);
   port (
     clk, rst  : in  std_logic;
     max_iter  : in  unsigned(5 downto 0);
@@ -35,7 +35,7 @@ begin
   fcw <= f; lost <= l;
   process (clk) begin if rising_edge(clk) then if rst = '1' or l = '1' then hold <= (others => '1'); brst <= '1'; elsif hold /= 0 then hold <= hold - 1; else brst <= '0'; end if; end if; end process;      -- long enough for every pipeline to run empty
   front : entity work.dvb_front generic map (LANES) port map (clk, rst, f, s_valid, s_ready, s_re, s_im, yv, yr, yi, rate, f_leak);
-  symbols : entity work.dvb_symbols generic map (APSK => APSK) port map (clk, rst, yv, yr, yi, f, dv, dr, dq, df, open, dc, db, l, locked, frame, missed, open, pls, like, power, scale, f_leak);
+  symbols : entity work.dvb_symbols generic map (APSK => APSK, PILOTS_ONLY => PILOTS_ONLY) port map (clk, rst, yv, yr, yi, f, dv, dr, dq, df, open, dc, db, l, locked, frame, missed, open, pls, like, power, scale, f_leak);
   fifo : entity work.dvb_fifo generic map (FIFO_AB, APSK) port map (clk, brst, dv, dr, dq, df, dc, db, fv, fr, fq, fc, fb, hurry);
   fec : entity work.fec_dec generic map (P, APSK) port map (clk, brst, fc, max_iter, fv, fr, fq, m_valid, m_ready, m_last, m_data, m_ok, m_hdr_ok, m_fixed, m_iter, m_code, fb, hurry);
 end architecture;

@@ -25,6 +25,7 @@ entity dvb_header is
 end entity;
 architecture rtl of dvb_header is
   constant SOF : std_logic_vector(0 to 25) := "01100011010010111010000010";
+  constant SOF32 : std_logic_vector(0 to 31) := SOF & "000000";
   constant SCR : std_logic_vector(0 to 63) := x"719D83C953422DFA";
   constant COV_MASK : std_logic_vector(0 to 31) := x"90AC2DDD";
   type state_t is (IDLE, LOAD, TURN, NEXT_STEP, SUMS, FINISH); signal st : state_t := IDLE;
@@ -87,12 +88,12 @@ begin
       -- first pass: sum of the start-of-frame word, the rest into two memories
       if clr = '1' then zr <= (others => '0'); zi <= (others => '0');
       elsif sv = '1' then if sb = '1' then zr <= zr - sx; zi <= zi - sy; else zr <= zr + sx; zi <= zi + sy; end if; end if;
-      sv <= '0'; if vv = '1' and kk < 26 then sv <= '1'; end if; sb <= SOF(kk mod 26); sx <= x; sy <= y;
+      sv <= '0'; if vv = '1' and kk < 26 then sv <= '1'; end if; sb <= SOF32(to_integer(unsigned(tg(4 downto 0)))); sx <= x; sy <= y;
       j := unsigned(tg) - 26;
       if vv = '1' and kk >= 26 then if tg(0) = '0' then even(to_integer(j(5 downto 1))) <= std_logic_vector(x) & std_logic_vector(y); else odd(to_integer(j(5 downto 1))) <= std_logic_vector(x) & std_logic_vector(y); end if; end if;
       -- second pass: with the header now known, sums over the thirds
       hv <= vv and pass2; hk <= kk; m := j(5 downto 1);
-      if kk < 26 then hbit <= SOF(kk mod 26); xr <= x; xi <= y;
+      if kk < 26 then hbit <= SOF32(to_integer(unsigned(tg(4 downto 0)))); xr <= x; xi <= y;
       else
         hbit <= (bpls(6) and m(0)) xor (bpls(5) and m(1)) xor (bpls(4) and m(2)) xor (bpls(3) and m(3)) xor (bpls(2) and m(4)) xor bpls(1) xor (bpls(7) and COV_MASK(to_integer(m))) xor (bpls(0) and j(0)) xor SCR(to_integer(j(5 downto 0)));
         if bpls(7) = '1' then xr <= y; xi <= -x; else xr <= x; xi <= y; end if;
@@ -132,7 +133,7 @@ begin
       if mp >= mm then cand <= mp; cs <= '0'; else cand <= mm; cs <= '1'; end if;
       if st = IDLE and start = '1' then best <= (others => '0'); bpls <= (others => '0'); bbin <= 0; bf <= f; bq <= q; seen <= '0';
       elsif g1 = '1' and o9 >= 31 and (cand > best or seen = '0') then
-        o := to_unsigned(o9 - 31, 8); best <= cand; seen <= '1'; bbin <= bin mod 18; bf <= f; bq <= q0; bpls <= o(5) & o(0) & o(1) & o(2) & o(3) & o(4) & cs & o(6);
+        o := to_unsigned(o9 - 31, 8); best <= cand; seen <= '1'; if bin < 18 then bbin <= bin; else bbin <= 0; end if; bf <= f; bq <= q0; bpls <= o(5) & o(0) & o(1) & o(2) & o(3) & o(4) & cs & o(6);
       end if;
     end if;
   end process;

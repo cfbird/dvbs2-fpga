@@ -2,7 +2,7 @@
 -- DVB-S2 / S2X demodulator without decoder: samples in, soft bits out.  See dvb_rx.vhd.
 library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
 entity dvb_demod is
-  generic (LANES : positive := 5);
+  generic (LANES : positive := 5; PILOTS_ONLY : boolean := false);
   port (
     clk, rst  : in  std_logic;
     s_valid   : in  std_logic; s_ready : out std_logic; s_re, s_im : in signed(15 downto 0);
@@ -14,5 +14,5 @@ architecture rtl of dvb_demod is
 begin
   fcw <= f;
   front : entity work.dvb_front generic map (LANES) port map (clk, rst, f, s_valid, s_ready, s_re, s_im, yv, yr, yi, rate, f_leak);
-  symbols : entity work.dvb_symbols port map (clk, rst, yv, yr, yi, f, m_valid, m_ready, m_llr, m_first, m_last, m_code, m_bps, lost, locked, frame, missed, open, pls, like, power, scale, f_leak);
+  symbols : entity work.dvb_symbols generic map (PILOTS_ONLY => PILOTS_ONLY) port map (clk, rst, yv, yr, yi, f, m_valid, m_ready, m_llr, m_first, m_last, m_code, m_bps, lost, locked, frame, missed, open, pls, like, power, scale, f_leak);
 end architecture;

@@ -38,6 +38,10 @@ architecture rtl of dvb_cdc_fifo is
   attribute ASYNC_REG of rgray_s2 : signal is "TRUE";
   attribute ASYNC_REG of wgray_s1 : signal is "TRUE";
   attribute ASYNC_REG of wgray_s2 : signal is "TRUE";
+  attribute DONT_TOUCH : string;                               -- the top bit equals that of the binary counter: never use that one instead, the constraints go by these names
+  attribute DONT_TOUCH of wgray     : signal is "TRUE";
+  attribute DONT_TOUCH of rgray     : signal is "TRUE";
+  attribute DONT_TOUCH of drop_gray : signal is "TRUE";
   function b2g(b : unsigned) return unsigned is begin return b xor ('0' & b(b'high downto 1)); end;
   function g2b(g : unsigned) return unsigned is variable b : unsigned(g'range) := g; begin for i in g'high - 1 downto 0 loop b(i) := b(i + 1) xor g(i); end loop; return b; end;
 begin
@@ -95,6 +99,7 @@ entity dvb_axis is
     P         : positive := 18;
     FIFO_AB   : positive := 15;      -- soft bits in front of the decoder, 3 * 2**FIFO_AB: 15 holds a whole long frame before the decoder is hurried
     APSK      : boolean  := true;    -- SOFT_MODE=false: 16APSK and 32APSK too
+    PILOTS_ONLY : boolean := false;  -- true: frames without pilots are followed but not received, which saves a quarter of the demodulator
     CDC_AB    : positive := 6;
     OUT_AB    : positive := 5);
   port (
@@ -147,6 +152,7 @@ end entity;
 architecture rtl of dvb_axis is
   constant OUT_DEPTH : positive := 2 ** OUT_AB;
   signal wr_rst, rd_rst, core_rst : std_logic := '1';
+  attribute max_fanout : integer; attribute max_fanout of core_rst : signal is 400;      -- thousands of registers all over the chip: Vivado makes copies
   signal rc : unsigned(6 downto 0) := (others => '1');
   -- CDC FIFO interface
   signal cdc_v, cdc_r : std_logic;
@@ -231,7 +237,7 @@ begin
 
   gen_rx : if not SOFT_MODE generate
     core_rx : entity work.dvb_rx
-      generic map (LANES => LANES, P => P, FIFO_AB => FIFO_AB, APSK => APSK)
+      generic map (LANES => LANES, P => P, FIFO_AB => FIFO_AB, APSK => APSK, PILOTS_ONLY => PILOTS_ONLY)
       port map (
         clk => aclk, rst => core_rst, max_iter => passes,
         s_valid => sv, s_ready => sr, s_re => s_re, s_im => s_im,
@@ -243,7 +249,7 @@ begin
 
   gen_soft : if SOFT_MODE generate
     core_sf : entity work.dvb_demod
-      generic map (LANES => LANES)
+      generic map (LANES => LANES, PILOTS_ONLY => PILOTS_ONLY)
       port map (
         clk => aclk, rst => core_rst,
         s_valid => sv, s_ready => sr, s_re => s_re, s_im => s_im,

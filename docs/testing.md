@@ -36,6 +36,8 @@ Everything is started from the top folder. The comparing tests end with an exit 
 | `boards/b210/check_soft_b210.py` | the B210 version that sends soft bits, from the samples to the frames; the soft bits must be those of the model, down to 8 clocks per sample; with `gaps` the signal has a missing header, a short pause and a long one | the front end works on several samples at once |
 | `decoder/sim/check_soft.py`, `boards/b210/check_lost.cpp` | the decoder that runs on the computer against the models, all 34 codes; words left out on the way over USB | lost data must cost a frame, never make a wrong one |
 | `boards/b210/check_netlist.py` | ISE builds the front end, ISE's simulator runs the result against the source, without and with pauses between the samples | the other simulations read only the source |
+| `boards/zynq/netlist.sh` | the circuit that Vivado has placed and routed, simulated next to the source with the same samples: every word and every register at the end must be equal | the same question for the Zynq, for the whole receiver |
+| `boards/zynq/selftest_sim.tcl` | a complete Zynq design with processor, DMA and memory in Xilinx's simulation, with a first run that is broken off | the receiver was right, but the way of the samples to it was not at first: Vivado had chosen a clock converter that damaged some |
 | `boards/b210/check_dsp.py` | reads the finished layout of the whole image: does any multiplier block of the receiver change its function while it runs, by its OPMODE inputs or by the reset or enable of the register behind them? `build.sh` calls it and throws the image away if so | in the whole image ISE may build the same source in another way than alone |
 
 Do the tests notice a fault? Two were put into a copy of the decoder on purpose, a wrong bit order for 8PSK and an early stop that does nothing. `check_fec.py` failed on both. The same with two columns swapped in the bit order of 16APSK, and in that of 32APSK: it failed each time, and only for the modulation that was wrong.
@@ -97,7 +99,7 @@ A few metres indoors at 14 to 20 dB say nothing about range or about fading. The
 
 ISE's own report is not enough here. Ettus' constraint file lets it check the radio clock only at half its speed, so a faulty image can be called good. `boards/b210/check_timing.sh` checks the finished image at the real 56 MHz, and `build.sh` throws away an image that misses it.
 
-One clock at 56 MHz is 17.86 ns. The slowest path of the present image with the decoder (seed 3) takes 17.24 ns, that of the image with soft bits (seed 7) 17.22 ns, with no errors for setup or hold.
+One clock at 56 MHz is 17.86 ns. The slowest path of the present image with the decoder (seed 3) takes 17.24 ns, that of the image with soft bits (seed 7) 17.27 ns, with no errors for setup or hold.
 
 ## Faults found this way
 

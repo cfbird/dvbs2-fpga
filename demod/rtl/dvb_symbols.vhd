@@ -3,7 +3,7 @@
 library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
 use work.dvb_types.all;
 entity dvb_symbols is
-  generic (APSK : boolean := true);
+  generic (APSK : boolean := true; PILOTS_ONLY : boolean := false);
   port (
     clk, rst  : in  std_logic;
     s_valid   : in  std_logic; s_re, s_im : in signed(11 downto 0);
@@ -17,6 +17,6 @@ begin
   la <= l or ovr; idle <= i1 and i2; lost <= la and not r2;
   -- after an overrun (or rst) the soft bit stage stays in reset until its rotator has run empty
   process (clk) begin if rising_edge(clk) then if rst = '1' or la = '1' then hold <= (others => '1'); r2 <= '1'; elsif hold /= 0 then hold <= hold - 1; else r2 <= '0'; end if; end if; end process;
-  track : entity work.dvb_track generic map (APSK) port map (clk, rst, s_valid, s_re, s_im, fcw, jv, job, ma, mf, mq, wv, wa, locked, pls, frame, missed, like, power, scale, ovr, i1, leak);
+  track : entity work.dvb_track generic map (APSK, PILOTS_ONLY) port map (clk, rst, s_valid, s_re, s_im, fcw, jv, job, ma, mf, mq, wv, wa, locked, pls, frame, missed, like, power, scale, ovr, i1, leak);
   soft : entity work.dvb_soft generic map (APSK) port map (clk, r2, jv, job, ma, mf, mq, wv, wa, m_valid, m_ready, m_llr, m_first, m_last, m_code, m_bps, l, i2);
 end architecture;

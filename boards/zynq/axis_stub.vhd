@@ -18,7 +18,7 @@ use ieee.numeric_std.all;
 use work.axis_stub_pkg.all;
 
 entity dvb_rx is
-  generic (LANES : positive := 5; P : positive := 18; FIFO_AB : positive := 15; APSK : boolean := true);
+  generic (LANES : positive := 5; P : positive := 18; FIFO_AB : positive := 15; APSK : boolean := true; PILOTS_ONLY : boolean := false);
   port (
     clk, rst : in std_logic;
     max_iter : in unsigned(5 downto 0);
@@ -54,7 +54,7 @@ use ieee.numeric_std.all;
 use work.axis_stub_pkg.all;
 
 entity dvb_demod is
-  generic (LANES : positive := 5);
+  generic (LANES : positive := 5; PILOTS_ONLY : boolean := false);
   port (
     clk, rst : in std_logic;
     s_valid : in std_logic; s_ready : out std_logic;

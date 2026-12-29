@@ -50,7 +50,7 @@ architecture rtl of dvb_blind is
   type phf_t is array (0 to 15) of unsigned(23 downto 0); signal phf : phf_t := (others => (others => '0')); type dph_t is array (0 to 15) of signed(20 downto 0); signal dph : dph_t := (others => (others => '0'));
   -- search
   type va_t is array (0 to 127) of std_logic_vector(41 downto 0); signal va : va_t := (others => (others => '0')); signal sq : std_logic_vector(41 downto 0); signal sq_v, adv, s_run, s_busy, s_bank, zero, head : std_logic; signal sq_a, sa, inc : unsigned(15 downto 0); signal sj, oj : unsigned(5 downto 0); signal sb, ob : unsigned(6 downto 0);
-  signal ur, ui : signed(27 downto 0); signal cr, ci, lur, lui, pa, pb : signed(15 downto 0); signal u_end : std_logic; signal mc : natural range 0 to 15; signal p : signed(31 downto 0); signal sc : unsigned(39 downto 0); signal lr, li : signed(41 downto 0); signal np : unsigned(7 downto 0);
+  signal ur, ui : signed(27 downto 0); signal cr, ci, lur, lui, pa, pb : signed(15 downto 0); signal u_end : std_logic; signal mc : natural range 0 to 16; signal p, p2 : signed(31 downto 0); signal sc : unsigned(39 downto 0); signal lr, li : signed(41 downto 0); signal np : unsigned(7 downto 0);
   signal s_sum : unsigned(46 downto 0); signal s_best, val : unsigned(42 downto 0); signal wq : unsigned(7 downto 0); signal wr3 : natural range 0 to 2; signal ag : signed(29 downto 0); signal rr, ri, rx, ry, rw : signed(42 downto 0); signal rneg : std_logic; signal s_bin : unsigned(6 downto 0);
   type m32_t is array (0 to 127) of std_logic_vector(31 downto 0); type m40_t is array (0 to 127) of std_logic_vector(39 downto 0); type m42_t is array (0 to 127) of std_logic_vector(41 downto 0);
   signal mul : m32_t := (others => (others => '0')); signal msc : m40_t := (others => (others => '0')); signal mlr, mli : m42_t := (others => (others => '0')); signal qul : std_logic_vector(31 downto 0); signal qsc : std_logic_vector(39 downto 0); signal qlr, qli : std_logic_vector(41 downto 0); signal m_we : std_logic;
@@ -129,7 +129,10 @@ begin
         when L_SUM => if blk - 1 - b > NK then j <= b + NK; else j <= blk - 1; end if; if b = blk - 1 then lst <= L_OUT; else lst <= L_RD; end if;
         when L_RD => lst <= L_ADD;
         when L_ADD => acc <= acc + dq; j <= j - 1; lst <= L_SUB;
-        when L_SUB => t := resize(acc, 28); if fast = '1' then t := shift_right(t + 4, 3); else t := shift_right(t + 8, 4); end if; acc <= acc - t(26 downto 0); if j = b then lst <= L_OUT; else lst <= L_RD; end if;
+        when L_SUB =>
+          if fast = '1' then acc <= acc + (not shift_right(acc, 3)) + (to_signed(0, 26) & not acc(2));
+          else acc <= acc + (not shift_right(acc, 4)) + (to_signed(0, 26) & not acc(3)); end if;
+          if j = b then lst <= L_OUT; else lst <= L_RD; end if;
         when L_OUT => lst <= L_OUT2;
         when L_OUT2 => y := pq + unsigned(acc(23 downto 0)) + 128; o_ang <= y(23 downto 8); o_blk <= b; o_half <= to_unsigned(64, 7); if b = count(14 downto 7) then o_half <= '0' & count(6 downto 1); end if;
           lastone <= '0'; if fl = '1' and b = blk - 1 then lastone <= '1'; end if; ov <= '1'; lst <= L_ACK;
@@ -147,7 +150,7 @@ begin
       if m_we = '1' then mul(to_integer(ob)) <= std_logic_vector(cr) & std_logic_vector(ci); msc(to_integer(ob)) <= std_logic_vector(sc); mlr(to_integer(ob)) <= std_logic_vector(lr); mli(to_integer(ob)) <= std_logic_vector(li); end if;
     end if;
   end process;
-  m_we <= '1' when mc = 9 else '0'; lur <= signed(qul(31 downto 16)); lui <= signed(qul(15 downto 0));
+  m_we <= '1' when mc = 10 else '0'; lur <= signed(qul(31 downto 16)); lui <= signed(qul(15 downto 0));
   process (clk) begin
     if rising_edge(clk) then
       if adv = '1' then
@@ -158,24 +161,25 @@ begin
       u_end <= '0';
       if m_v = '1' and m_tag = "11" then oj <= oj + 1; if oj = 0 then ur <= resize(m_re, 28); ui <= resize(m_im, 28); else ur <= ur + m_re; ui <= ui + m_im; end if; if oj = 63 then u_end <= '1'; end if; end if;
       -- score = score + |u|^2; lag = lag + u * conj(u of the piece before)
-      p <= pa * pb; if mc /= 0 and mc /= 15 then mc <= mc + 1; end if;
+      p <= pa * pb; p2 <= p; if mc /= 0 and mc /= 16 then mc <= mc + 1; end if;
       case mc is
         when 0 => if u_end = '1' then cr <= lim16(ur); ci <= lim16(ui); mc <= 1; end if;
         when 1 => pa <= cr; pb <= cr; sc <= unsigned(qsc); lr <= signed(qlr); li <= signed(qli); if zero = '1' then sc <= (others => '0'); lr <= (others => '0'); li <= (others => '0'); end if;
         when 2 => pa <= ci; pb <= ci;
-        when 3 => pa <= cr; pb <= lur; sc <= sc + unsigned(p);
-        when 4 => pa <= ci; pb <= lui; sc <= sc + unsigned(p);
-        when 5 => pa <= ci; pb <= lur; if head = '0' then lr <= lr + p; end if;
-        when 6 => pa <= cr; pb <= lui; if head = '0' then lr <= lr + p; end if;
-        when 7 => if head = '0' then li <= li + p; end if;
-        when 8 => if head = '0' then li <= li - p; end if;
-        when 9 => s_sum <= s_sum + sc; if ob(0) = '1' then rr <= resize(lr, 43); else rr <= -resize(lr, 43); end if; ri <= abs(resize(li, 43));
-        when 10 => rneg <= rr(42); if rr > ri then rx <= rr; ry <= ri; else rx <= ri; ry <= rr; end if;
-        when 11 => rw <= rx - shift_right(rx + 7, 3) + shift_right(ry, 1);                                 -- length, 3 % at most off
-        when 12 => if rneg = '1' then rw <= (others => '0'); elsif rx > rw then rw <= rx; end if;
-        when 13 => val <= resize(sc, 43) + shift_left(unsigned(rw), 1);
-        when 14 => if ob = 0 or val > s_best then s_best <= val; s_bin <= ob; lag_r <= lr; lag_i <= li; end if;
-        when 15 => mc <= 0; ob <= ob + 1;
+        when 3 => pa <= cr; pb <= lur;
+        when 4 => pa <= ci; pb <= lui; sc <= sc + unsigned(p2);
+        when 5 => pa <= ci; pb <= lur; sc <= sc + unsigned(p2);
+        when 6 => pa <= cr; pb <= lui; if head = '0' then lr <= lr + p2; end if;
+        when 7 => if head = '0' then lr <= lr + p2; end if;
+        when 8 => if head = '0' then li <= li + p2; end if;
+        when 9 => if head = '0' then li <= li - p2; end if;
+        when 10 => s_sum <= s_sum + sc; if ob(0) = '1' then rr <= resize(lr, 43); else rr <= -resize(lr, 43); end if; ri <= abs(resize(li, 43));
+        when 11 => rneg <= rr(42); if rr > ri then rx <= rr; ry <= ri; else rx <= ri; ry <= rr; end if;
+        when 12 => rw <= rx - shift_right(rx + 7, 3) + shift_right(ry, 1);                                 -- length, 3 % at most off
+        when 13 => if rneg = '1' then rw <= (others => '0'); elsif rx > rw then rw <= rx; end if;
+        when 14 => val <= resize(sc, 43) + shift_left(unsigned(rw), 1);
+        when 15 => if ob = 0 or val > s_best then s_best <= val; s_bin <= ob; lag_r <= lr; lag_i <= li; end if;
+        when 16 => mc <= 0; ob <= ob + 1;
           if ob = 74 then s_busy <= '0'; np <= np + 1; if head = '0' or wr3 = 2 then wq <= wq + 1; end if; if head = '1' then if wr3 = 2 then wr3 <= 0; else wr3 <= wr3 + 1; end if; end if; end if;
       end case;
       if e_go = '1' then s_run <= '1'; s_busy <= '1'; s_bank <= e_bank; head <= e_head; zero <= '0'; if np = 0 then zero <= '1'; end if; sj <= (others => '0'); oj <= (others => '0'); sb <= (others => '0'); ob <= (others => '0'); sa <= (others => '0'); inc <= to_unsigned(18944, 16); s_sum <= (others => '0'); end if;
