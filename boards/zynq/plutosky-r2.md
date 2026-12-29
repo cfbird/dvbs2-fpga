@@ -68,8 +68,16 @@ git -C $KIT apply $PWD/boards/zynq/r2/device-tree.patch $PWD/boards/zynq/r2/boot
 ```
 
 `./devkit setup --target factory` makes the FPGA folder anew, so add the `source` line again after it. If the kit has built its FPGA design before,
-delete the Vivado project first, as the kit's page "Add your own logic to the FPGA" says. The FPGA part of these steps has been built, and the kit's check of the
-boot headers accepts the result; the last line has not been run yet.
+delete the Vivado project first, as the kit's page "Add your own logic to the FPGA" says. All of these steps have been run, with the kit's own checks passing.
+`firmware-modern/output/` then holds the four files for the card's first partition: `BOOT.bin` (3.3 MB), `uImage`, `devicetree.dtb`, `uEnv.txt`.
+
+The driver has to be compiled against exactly this kernel. The kit does not build modules, so the list of the kernel's symbols has to be made first:
+
+```bash
+K=$KIT/firmware-modern/src/linux; X="ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-"
+make -C $K $X modules -j$(nproc)                                                # makes Module.symvers; uImage stays as it is
+make -C boards/zynq/linux $X KDIR=$K                                            # dvb_dma.ko
+```
 
 Result with the kit's commit `2699741`:
 
@@ -89,7 +97,8 @@ Every clock is defined in this result; look at that first when you build it your
 
 ## Start it
 
-Only write a new `BOOT.bin` with matching kernel and device tree to a second SD card, and keep the working one. Do not load only the FPGA part on the
+Only write the new `BOOT.bin` with its kernel and device tree to a second SD card, and keep the working one. The files belong together:
+with this device tree and a `BOOT.bin` without the receiver, Linux reads from an address where nothing answers and most likely stops while starting. Do not load only the FPGA part on the
 running board: Linux is using the radio and the Ethernet connection in it at that moment. Leave the QSPI memory
 untouched; it holds the factory system. Keep the kit's patch `0025`, so that the 40 MHz reference runs free without a 10 MHz input.
 

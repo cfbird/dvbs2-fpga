@@ -41,13 +41,15 @@ parent `boards/zynq` directory.
 
 ## Build
 
-First build the devkit kernel normally, so its source tree is configured and
-`Module.symvers` exists. Then, on the cross-build host:
+First build the devkit kernel normally, so its source tree is configured. The
+devkit builds no modules, so the first `make` makes the list of the kernel's
+symbols, `Module.symvers`. On the cross-build host:
 
 ```sh
 export DEVKIT=/path/to/plutosky-r2-fpga-devkit
 export KDIR="$DEVKIT/firmware-modern/src/linux"
 cd boards/zynq/linux
+make -C "$KDIR" ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j4 modules
 make KDIR="$KDIR" ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j4
 ```
 
