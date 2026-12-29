@@ -121,7 +121,20 @@ Symbols from that recording: left as recorded, right with the tilt taken out in 
 
 `APSK=1 boards/b210/build.sh` builds the image so that its decoder takes 16APSK and 32APSK too. All 34 LDPC codes were compared bit for bit with the model and give no difference. The buffer in front of the decoder is twice as large in this version, because a long frame arrives faster the more bits a symbol has. That fills the chip: 58,251 LUTs (63 %), 259 of 268 block RAMs (96 %) and 159 of 180 multipliers (88 %); slowest path 17.3 ns of 17.9 ns with the default placement (`SEED=7`). With `SEED=3` it missed the timing, in the USB interface of Ettus' design.
 
-On the chip, with stored samples: 16 files, among them all four modulations in turn, normal 16APSK 3/4 and 32APSK 3/4, restarts and bursts out of silence. Every file gives byte for byte the same packets as the version below, where the computer corrects the errors. These samples come slowly; at the speed of the radio this image has only been simulated so far:
+On the chip, with stored samples: 16 files, among them all four modulations in turn, normal 16APSK 3/4 and 32APSK 3/4, restarts and bursts out of silence. Every file gives byte for byte the same packets as the version below, where the computer corrects the errors.
+
+**Live**, on the evening of 2026-12-28: a bladeRF x40 sends one burst of each mode at 2 million symbols per second on 925.1 MHz, a few metres away indoors, and the chip does everything down to the checked frames.
+
+| Mode, normal frames, pilots | Data rate | Frames sent | Right | Lost |
+|---|---|---|---|---|
+| QPSK 1/2 | 1.9 Mbit/s | 61 | 60 | the first |
+| 8PSK 3/4 | 4.4 Mbit/s | 91 | 90 | the first |
+| 16APSK 3/4 | 5.8 Mbit/s | 121 | 120 | the first |
+| 32APSK 3/4 | 7.2 Mbit/s | 151 | 150 | the first |
+
+All 12,846 packets were exactly as sent, with none missing in between. The signal was strong, so the decoder needed only 3.4 passes on average.
+
+For weaker signals and higher speed there is only the simulation so far:
 
 | Normal frames with pilots | Limit in the standard | All frames right at 2 million symbols per second | at 3.5 million |
 |---|---|---|---|
@@ -129,7 +142,7 @@ On the chip, with stored samples: 16 files, among them all four modulations in t
 | 32APSK 3/4 | 12.73 dB | 13.4 dB | 14.4 dB |
 | 32APSK 5/6 | 14.28 dB | 15.4 dB | 16.4 dB |
 
-"All" means all after the first one, which only serves to find the signal. These are single runs of 6 to 8 frames at a few levels, not exact limits. The faster the symbols come, the fewer passes the decoder can make: at 3.5 million symbols per second there is time for 7 passes in 16APSK 3/4 and 5 in 32APSK 3/4, and 1 dB below the levels in the last column most of their frames were lost. With the smaller buffer (`FIFO_AB=13`) normal frames of 32APSK 5/6 overflow it at that speed: at 16.4 dB nothing came out, and even at 18 dB two of 8 frames were lost.
+"All" means all after the first one, which only serves to find the signal. These are single runs of 6 to 8 frames at a few levels, not exact limits. The faster the symbols come, the fewer passes the decoder can make: at 3.5 million symbols per second there is time for 7 passes in 16APSK 3/4 and 5 in 32APSK 3/4, and 1 dB below the levels in the last column most frames of these two were lost. With the smaller buffer (`FIFO_AB=13`) normal frames of 32APSK 5/6 overflow it at that speed: at 16.4 dB nothing came out, and even at 18 dB two of 8 frames were lost.
 
 ### Error correction on the computer: 16APSK and 32APSK
 
@@ -152,7 +165,7 @@ Only the first frame of each burst is missing. All 8,993 packets that came out w
 
 <img src="docs/constellation-apsk.png" width="560" alt="Constellations of 8PSK, 16APSK and 32APSK as received">
 
-A second pass, five minutes later. In the middle of each burst the B210 sent its raw samples for a quarter of a second instead of its results; the exact model of the receiver made these symbols out of them, with no equaliser. The number is signal to error. Outside those moments the receiver on the chip decoded 6,591 packets, all exactly as sent; it needed the first two frames of the 8PSK burst to find the signal, and one frame of each other burst.
+A second pass, five minutes later. In the middle of each burst the B210 sent its raw samples for a quarter of a second instead of its results; the exact model of the receiver made these symbols out of them, with no equaliser. The number is signal to error. Outside those moments 6,591 packets were received, all exactly as sent; the receiver needed the first two frames of the 8PSK burst to find the signal, and one frame of each other burst.
 
 **Live at 2 million symbols per second**, the same day and place, same transmitter gain, the signal 2.4 MHz wide:
 
@@ -165,7 +178,7 @@ A second pass, five minutes later. In the middle of each burst the B210 sent its
 
 <img src="docs/constellation-2msps.png" width="560" alt="Constellations of QPSK, 8PSK, 16APSK and 32APSK at 2 million symbols per second">
 
-One second of each mode, again with a pause for raw samples in the middle, in 32APSK from the middle to the end. The chip gave 9,491 packets, all exactly as sent, and none is missing outside the pause and the start of the burst. The start takes longer than at 800,000 symbols per second because looking at one possible header keeps the receiver busy for 5,361 clocks; at this speed that is 191 symbols, and the real header often came while it looked at a wrong one. The exact model shows the same.
+One second of each mode, again with a pause for raw samples in the middle, in 32APSK from the middle to the end. 9,491 packets were received, all exactly as sent, and none is missing outside the pause and the start of the burst. The start takes longer than at 800,000 symbols per second because looking at one possible header keeps the receiver busy for 5,361 clocks; at this speed that is 191 symbols, and the real header often came while it looked at a wrong one. The exact model shows the same.
 
 That was the receiver of that morning. The present one notes the strongest candidate that comes in the meantime and looks at it next. In the exact model, with bursts of six frames in ten modes at 16, 28 and 41 clocks per symbol, 617 of 624 bursts now lose only the first frame, which serves to find the signal; before, it was 33 of the same 624. The tests with stored samples cannot show it, because they run slowly; the radio test below does.
 
@@ -174,10 +187,10 @@ Short pauses were the next weak spot. When the signal goes away, the receiver ho
 **Live again** in the afternoon with the present receiver, same place, frequency and level, 2 million symbols per second:
 
 - The same four modes, one burst of each: only the first frame of each burst is lost, where it was 4, 3, 2 and 2 in the morning. In 32APSK two more are missing in the middle, where the noise rose for some milliseconds; the receiver stayed locked.
-- Short pauses: 36 bursts of six short frames, 50 to 5,000 symbols of silence between them. In QPSK 1/2 and in 16APSK 3/4, decoded on the chip, every one of the 72 bursts lost only its first frame.
+- Short pauses: 36 bursts of six short frames, 50 to 5,000 symbols of silence between them. In QPSK 1/2 and in 16APSK 3/4, decoded as they came in, every one of the 72 bursts lost only its first frame.
 - Before and after on the same signal: of a third such series, 8PSK 3/4, the B210 sent its raw samples, and the exact models of both versions decoded them. After each of 34 pauses the version before lost five of six frames, the present one lost one.
 
-All 14,964 packets that came out of the chip were exactly as sent.
+All 14,964 packets received were exactly as sent.
 
 Faster than that has not been decoded live. Without a signal, the B210 delivered all its words over USB 3 for ten seconds at 3.5 million.
 

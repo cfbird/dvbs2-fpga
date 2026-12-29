@@ -121,6 +121,6 @@ One clock at 56 MHz is 17.86 ns. The slowest path of the present image with the 
 - Roll-off 0.25 on the chip.
 - Lost USB data on a real B210: the reader was tested with words left out.
 - Live signals faster than 2 million symbols per second.
-- Live signals with the image whose own decoder takes 16APSK and 32APSK; so far only stored samples, which come slowly.
+- Weak live signals with the image whose own decoder takes 16APSK and 32APSK; the live test so far was one strong pass.
 - While searching, the receiver needs 5,361 clocks to look at a possible header. Of those that come meanwhile it notes the strongest and looks at it next. The model has to be told how long this takes (`deaf=`, in symbols); other small delays of the VHDL during the search are not in the model.
 - A second, stronger signal on the same frequency. The receiver searches in the background only when a header of its own signal is missing.
