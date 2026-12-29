@@ -143,6 +143,17 @@ checks switched on (lockdep, KASAN, DMA-API debug). DMAC capability detection, T
 lengths, back-to-back hardware frames, restart aborts and throughput remain board
 tests.
 
+## Set the radio
+
+`dvb_radio.sh` sets the AD9361 and the ÷8 filter of Analog Devices' design for this receiver, then restarts it. It mutes both transmitters first and stops if they do not mute.
+
+```sh
+./dvb_radio.sh set 925100000 1000000 40      # frequency, symbols per second, gain in dB or "auto"; "direct" as a fourth word leaves the ÷8 filter out
+./dvb_radio.sh status
+```
+
+`test/test_radio.sh` checks what it writes, with plain files in place of the drivers' ones. The real drivers take the values only on a board.
+
 ## First five board commands (receive only)
 
 Run from the directory containing `dvb_stream`; no command enables a radio

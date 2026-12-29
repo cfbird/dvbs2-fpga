@@ -41,17 +41,24 @@ the build. Vitis is not needed: the settings of processor and memory come from t
 
 ## Sample rate
 
-The FPGA fabric has only a bypass/÷8 receive FIR. `util_cpack` packs but does
-not decimate, and there is no `util_cic`. The AD9361's own RX FIR/half-band
-chain supplies the other rates. Set the rate entering `dvb_axis` to
-`Fs = 2 * Rs` for two samples per symbol.
+The receiver wants two samples per symbol, `Fs = 2 * Rs`. In the FPGA there is only a filter that divides by 8 or does nothing; all other rates come from the AD9361.
 
-For `1 <= Rs <= 3.84 Msym/s`, one convenient setting is converter rate
-`16 * Rs` with the fabric ÷8 filter engaged. For `3.84 < Rs <= 6 Msym/s`, use
-converter rate `2 * Rs` with the fabric filter bypassed. Direct AD9361 rate
-`2 * Rs` with fabric bypass is also an option over the whole range when its
-clock-chain constraints permit it. Existing driver choices are only converter
-rate and converter rate/8; arbitrary fabric factors are not available.
+| Symbol rate | converter | filter in the FPGA |
+|---|---|---|
+| 0.13 to 3.84 Msym/s | `16 * Rs` | ÷8 |
+| 1.05 to 6 Msym/s | `2 * Rs` | off |
+
+The first way is better where both work: the ÷8 filter is flat within 0.002 dB over the signal and keeps neighbours out by 79 dB (calculated from its coefficients, roll-off 0.20 and 0.35). The second
+has a slower connection between AD9361 and FPGA, see [the note on its margin](r2/hardware.md#fpga-pins-and-voltages).
+
+[`linux/dvb_radio.sh`](linux/dvb_radio.sh) sets all of it on the board, for receiving only. It first puts both transmitters to their lowest level and stops if that fails:
+
+```bash
+./dvb_radio.sh set 925100000 1000000 40          # frequency, symbols per second, gain in dB or "auto"
+./dvb_radio.sh status                            # locked or not, mode, carrier offset, counters
+```
+
+Use a fixed gain for 16APSK and 32APSK: the automatic one changes the level in steps, also in the middle of a frame.
 
 ## Build
 
@@ -78,6 +85,9 @@ K=$KIT/firmware-modern/src/linux; X="ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
 make -C $K $X modules -j$(nproc)                                                # makes Module.symvers; uImage stays as it is
 make -C boards/zynq/linux $X KDIR=$K                                            # dvb_dma.ko
 ```
+
+The card needs a second partition with Debian. The kit's `tools/card_image.py` makes a complete image from these four files and `debian-rootfs.tar.gz` of the kit's release, without root rights; any
+program that writes images puts it on a card.
 
 **Test without a board:** QEMU's `xilinx-zynq-a9` starts these files from a card image: U-Boot, this kernel with this device tree, the kit's Debian (release v0.3), and
 `dvb_dma.ko` loads. QEMU has no radio, no Ethernet chip and no FPGA; it answers reads from there with 0.
@@ -107,4 +117,5 @@ untouched; it holds the factory system. Keep the kit's patch `0025`, so that the
 
 ## Before the first power-on
 
-The R2 is sold with and without a transmit amplifier. The devkit's authors have not measured its output; the older R1 with an amplifier gives about +19 dBm, and the AD9361's receiver survives about +2.5 dBm. So: no cable from a transmit to a receive port without enough attenuation (30 dB or more), and no antenna or other radio on a transmit port at power-on, because the R1 sends a short burst then. See [Before you transmit](https://matsvandamme.github.io/plutosky-r2-fpga-devkit/start/before-you-transmit/).
+Read [`r2/hardware.md`](r2/hardware.md): what the schematic says about power levels, sockets, clock and boot switch. In short: 50 Ω on both transmit ports, 30 dB or more between a transmit and a receive
+port, no antenna on a transmit port, and 1.8 V only on most pins of the header.
