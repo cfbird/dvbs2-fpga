@@ -30,8 +30,8 @@ class Fragments:
     def take(s, room):
         """The next piece, at most `room` bytes long; (bytes, was it the last?)"""
         left = len(s.pdu) - s.at
-        if not s.first and left + 7 <= room: d = s.pdu[s.at:] + s.crc; return struct.pack(">HB", 0x7000 | len(d) + 1, s.fid) + d, True
-        n = min(room - 3 - (len(s.head) if s.first else 0), left - 1, 4094 - len(s.head)); assert n >= 1; d = (s.head if s.first else b"") + s.pdu[s.at:s.at + n]      # the last byte stays for the last piece, which also has the CRC
+        if not s.first and left + 7 <= min(room, 4097): d = s.pdu[s.at:] + s.crc; return struct.pack(">HB", 0x7000 | len(d) + 1, s.fid) + d, True
+        n = min(room - 3 - (len(s.head) if s.first else 0), left - 1, 4094 - len(s.head)); assert n >= 1 or (s.first and left == 1); d = (s.head if s.first else b"") + s.pdu[s.at:s.at + n]      # the last byte stays for the last piece, which also has the CRC
         s.at += n; out = struct.pack(">HB", (0x8000 | s.lt << 12 if s.first else 0x3000) | len(d) + 1, s.fid) + d; s.first = False; return out, False
 def bbframe(data, kbch, rolloff=2):
     """Baseband frame of kbch bits: header for one continuous generic stream, constant coding, no ISSY, no null packets taken out.  rolloff: 0, 1, 2 = 0.35, 0.25, 0.20; for 0.15, 0.10, 0.05 the same numbers in turn with 3 (EN 302 307-2)"""

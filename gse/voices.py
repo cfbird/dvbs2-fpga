@@ -61,18 +61,19 @@ class Mux:
             if s.list is None and s.next_list is not None:
                 p = s.next_list
                 if len(p) + 4 <= min(room, most, 4000): out.append(whole(OPV_LIST, b"", p)); room -= len(p) + 4; s.next_list = None; return
-                s.list = (Fragments(255, OPV_LIST, b"", p), None); s.next_list = None; s.age = 0
+                s.list = (Fragments(255, OPV_LIST, b"", p), None); s.next_list = None
             if s.list and min(room, most) >= s.list[0].least(): s.list = go(s.list, most)
         if s.now and room >= s.now[0].least(): s.now = go(s.now)
         s.age += 1
-        if (s.list or s.next_list) and s.age > 8: slow(100)
+        early = (s.list or s.next_list) and s.age > 8                    # one piece of a directory in each frame, not two
+        if early: slow(100)
         while s.queue and not s.now:
             p, tag, kind = s.queue[0]; lab = p[:s.lab]; n = 4 + len(lab) + len(p); never = n > min(size, 4097)
             if n <= room and not never: s.queue.pop(0); out.append(whole(kind, lab, p)); room -= n; sent is not None and sent.append(tag)
             elif (s.split or never) and room >= 27 + len(lab): s.queue.pop(0); s.fid = (s.fid + 1) % 255; s.now = go((Fragments(s.fid, kind, lab, p), tag)); break
             else: break
         if not (s.list or s.next_list): s.age = 0
-        elif room >= 16: slow()
+        elif room >= 16 and not early: slow()
         s.used += size - room; s.pad += room; s.n += 1; return bbframe(b"".join(out), s.k, s.ro[(s.n - 1) % len(s.ro)])
 def symbols(mode, short=False): b = {"QPSK": 2, "8PSK": 3, "16APSK": 4, "32APSK": 5}[mode.split("-")[0]]; s = 64800 // b; return 90 + s + 36 * ((s // 90 - 1) // 16)
 def run(mode, rate, seconds, channels=64, label=6, with_list=True, seed=1, contents=True, ppm=50, split=True, rolloff=.2, small=False):

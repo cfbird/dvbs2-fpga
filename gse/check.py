@@ -81,12 +81,12 @@ while q:
     X.append(gse.bbframe(d, 16008))
 ok, (out, n) = same(X); report(f"256 PDUs open at once, mixed over {len(X)} frames", len(X) <= 256 and ok and [tuple(l.split(" ")[1:3]) + (l.split(" ")[4],) for l in out] == [(f"{pd[i][0]:04x}", pd[i][1].hex(), pd[i][2].hex()) for i in done], f"{len(out)} arrive")
 # without the headers that repeat
-F, _, m = v.run("32APSK-9_10", 268e3, 12, small=True, rolloff=.05); ok, (out, n) = same(F, True); got = voices_in(out)
-report(f"short voice frames at 268 ksym/s: {len(F)} frames, {100 * m.used / (m.used + m.pad):.1f} % full, both unpackers equal", ok and None not in got and len(got) == len(set(got)) == 64 * 299 and not n["waiting"] and not n["wrong"], f"{len(got)} voice frames, all right")
+F, _, m = v.run("32APSK-9_10", 272e3, 12, small=True, rolloff=.05); ok, (out, n) = same(F, True); got = voices_in(out)
+report(f"short voice frames at 272 ksym/s: {len(F)} frames, {100 * m.used / (m.used + m.pad):.1f} % full, both unpackers equal", ok and None not in got and len(got) == len(set(got)) == 64 * 299 and not n["waiting"] and not n["wrong"], f"{len(got)} voice frames, all right")
 lost = set(g.choice(len(F), len(F) // 10, replace=False)); ok, (out, n) = same([None if i in lost else f for i, f in enumerate(F)], True); got = voices_in(out); there = len(py([None if i in lost else f for i, f in enumerate(F)])[0])
 report(f"  with {len(lost)} frames lost, the first {'too' if 0 in lost else 'not'}", ok and None not in got and not n["wrong"], f"{len(got)} right, {n['waiting']} without known headers, of {there} packets with directories")
 F2 = F[len(F) // 3:]; ok, (out, n) = same(F2, True); first = {}; [first.setdefault(v.check(bytes.fromhex(l.split(" ")[4]))[0], int(l.split(" ")[0])) for l in out if l.split(" ")[1] == "88b5"]
-report("  a receiver that tunes in later", ok and len(first) == 64 and None not in voices_in(out), f"has the last of the 64 stations after {max(first.values()) * 13338 / 268e3:.2f} s")
+report("  a receiver that tunes in later", ok and len(first) == 64 and None not in voices_in(out), f"has the last of the 64 stations after {max(first.values()) * 13338 / 272e3:.2f} s")
 a, b = compact.Packer(), compact.Unpacker(); wrong = whole_ = 0; r = v.voice(5, 0)                       # changes of all kinds: each frame must come out as it went in, or not at all
 for i in range(40000):
     k = g.random(); f = v.voice(int(g.integers(0, 3)), i & 0xFFFF) if k < .02 else v.voice(5, i & 0xFFFF)
@@ -97,4 +97,22 @@ for i in range(40000):
     if (i // 50) % 4 == 3 and g.random() < .7: continue            # lost
     z = b.unpack(q); wrong += z is not None and z != f
 report("  40000 frames with changes, text, garbage, bit errors and losses: none changed on the way", not wrong, f"{whole_} sent whole, {b.waiting} without known headers, {b.wrong} refused")
+def through(frames, lost=()):                                      # packed, some lost, unpacked: (what came out wrong, how many came out)
+    p, u = compact.Packer(), compact.Unpacker(); r = [(f, u.unpack(q)) for i, f in enumerate(frames) for q in [p.pack(0, f)] if i not in lost]; return sum(z not in (None, f) for f, z in r), sum(z is not None for _, z in r)
+other = lambda f, i, x: f[:i] + bytes([f[i] ^ x]) + f[i + 1:]
+a = through([v.voice(0, n) for n in (0, 1, 2, 23554, 23555)]); b = through([v.voice(0, n) for n in range(14300)], set(range(1, 14200)))
+c = through([v.voice(0, n) for n in range(60)] + [other(v.voice(0, n), 0, 1) for n in range(60, 61)] + [other(other(v.voice(0, n), 0, 1), 1, 0xD5) for n in range(61, 120)], set(range(60, 75)))
+report("  number jumps, 14199 frames lost in a row, two changes lost in a row", a == (0, 5) and not b[0] and not c[0], f"{a} {b} {c}")
+wrong = seen = 0
+for r in range(3000):                                              # two changes, both lost: what the version bit cannot see must fail at the checksum
+    x, y = (bytes(g.integers(0, 256, 6, dtype=np.uint8)) for _ in range(2)); k = int(g.integers(0, 60000)); f = [x + v.voice(0, n)[6:] for n in range(3)] + [bytes(6) + v.voice(0, 3)[6:]] + [y + v.voice(0, k + n)[6:] for n in range(25)]; w, n = through(f, {3, 4, 7, 12}); wrong += w; seen += n
+report("  3000 times both changes lost", wrong < 60, f"{wrong} frames wrong of {seen}")
+m = v.Mux(58192, label=0); u = gse.Unpacker(); m.directory(b"\xC0" + bytes(8999)); a = [p for _ in range(4) for p in u.frame(m.frame())]
+m = v.Mux(16008, label=0); m.voice(b"A" * 3965); m.frame(); m.age = 8; m.directory(b"X"); [m.frame() for _ in range(4)]
+F, _, _ = v.run("32APSK-9_10", 268e3, 15, small=True, rolloff=.05); two = 0
+for f in F:
+    d = f[10:10 + struct.unpack(">H", f[4:6])[0] // 8]; i = k = 0
+    while i + 2 <= len(d): w = struct.unpack(">H", d[i:i + 2])[0]; k += w >> 14 != 3 and d[i + 2] == 255; i += 2 + (w & 4095)
+    two += k > 1
+report("  long and very short packets; never two pieces of a directory in one frame", len(a) == 1 and len(a[0][2]) == 9000 and not u.crc_errors and not two)
 print("all right" if not bad else f"{bad} WRONG"); sys.exit(bad > 0)

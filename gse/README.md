@@ -17,16 +17,16 @@ The multiplexer fills a baseband frame at the moment its transmission begins: vo
 g++ -O1 -g -fsanitize=address,undefined -std=c++17 -o build/unpack_san gse/unpack.cpp
 python3 gse/check.py                                            # with tshark installed also against Wireshark's decoder
 python3 gse/through.py 32APSK-9_10 425e3 4 17.5 label=0         # mode, symbols per second, seconds, Es/N0; needs decoder/work/model
-python3 gse/through.py 32APSK-9_10 268e3 4 17.5 small=1         # without the headers that repeat
+python3 gse/through.py 32APSK-9_10 272e3 4 17.5 small=1         # without the headers that repeat
 python3 gse/through.py 32APSK-9_10 425e3 4 17.5 label=0 keep=/tmp/v; build/dvb_b210_rx IMAGE test /tmp/v.i16 /tmp/v.gse; python3 gse/through.py read /tmp/v.gse
 ```
 
 ## Without the headers that repeat
 
-54 of the 134 bytes of a voice frame are headers, and nearly all of them are the same every time or can be calculated. `compact.py` sends 83 bytes in place of a voice frame: channel number, a checksum over the headers, the low byte of the sequence number, and the 80 bytes of sound. Once a second, and three times in a row after a change, the whole frame goes out, and the receiver takes the headers from it. A whole frame costs 136 bytes, the average is 85.
+54 of the 134 bytes of a voice frame are headers, and nearly all of them are the same every time or can be calculated. `compact.py` sends 84 bytes in place of a voice frame: channel number, two bytes of checksum over the headers, the low byte of the sequence number, and the 80 bytes of sound. Once a second, at a change, and again 3 and 8 frames after it, the whole frame goes out, and the receiver takes the headers from it. A whole frame costs 136 bytes, the average is 86.
 
 - The sender rebuilds every frame the way the receiver will and compares. If one byte differs, it sends the whole frame. So text, data or another codec go through as they are.
-- After lost frames the next one that arrives is right again, as long as fewer than 256 in a row are missing.
+- After lost frames the next one that arrives is right again, as long as fewer than 256 in a row are missing. After more, or when two changes of the headers were both lost, frames are refused until the next whole one; one in 65,536 of them would pass with wrong headers.
 - A receiver that tunes in later has to wait for the whole frame of each station, one second at most.
 - The channel number stands for the station; the whole frame says which one.
 
@@ -44,13 +44,13 @@ Everything here is calculation, simulation, or stored samples in the chip, excep
 | 16APSK 3/4 | 660 ksym/s | 693 kHz | 10.8 dB | 6,336 of 6,336 |
 | 8PSK 3/4 | 870 ksym/s | 914 kHz | 8.5 dB | 4,736 of 4,736 |
 | QPSK 1/2 | 1950 ksym/s | 2048 kHz | 1.6 dB | 3,136 of 3,136 |
-| 32APSK 9/10, without the headers that repeat | 268 ksym/s | 281 kHz | 16.4 dB | 6,336 of 6,336 |
+| 32APSK 9/10, without the headers that repeat | 272 ksym/s | 286 kHz | 16.4 dB | 6,336 of 6,336 |
 | 32APSK 3/4, the same | 326 ksym/s | 342 kHz | 13.2 dB | 6,336 of 6,336 |
-| 16APSK 3/4, the same | 402 ksym/s | 422 kHz | 10.8 dB | 6,336 of 6,336 |
+| 16APSK 3/4, the same | 408 ksym/s | 428 kHz | 10.8 dB | 6,336 of 6,336 |
 
 These are 2 to 4 seconds each, so they show that it works, not how rarely it fails.
 
-**In the chip of a USRP B210**, 32APSK 9/10 at roll-off 0.05, the samples stored and sent over USB: 6,336 of 6,336 voice frames and three directories at 17.5 dB, and 3,136 of 3,136 at 16.4 dB, byte for byte and in order. Without the headers that repeat, at 268 ksym/s and 16.4 dB, 6,336 of 6,336.
+**In the chip of a USRP B210**, 32APSK 9/10 at roll-off 0.05, the samples stored and sent over USB: 6,336 of 6,336 voice frames and three directories at 17.5 dB, and 3,136 of 3,136 at 16.4 dB, byte for byte and in order. Without the headers that repeat, at 268 ksym/s and 16.4 dB, 6,336 of 6,336. That run and the second pass over the air had a checksum of one byte; the present format with two has only been simulated.
 
 **Over the air**, on 2026-12-30: a bladeRF x40 sends 8 seconds of the 64 voices to the B210 a few metres away at 925.1 MHz, roll-off 0.05.
 
@@ -75,7 +75,6 @@ No voice frame came out wrong in either. In the first pass 10,071 of 12,736 voic
 
 ## Not there yet
 
-- **Known fault:** the checksum over the left-out headers has only 8 bits. After more than 255 lost frames in a row, or after two changes of the headers that were both lost, about one frame in 256 passes with wrong headers. Being corrected.
 - The unpacking runs on the computer, not in the FPGA.
 - The receiver writes the voice frames to a file; nothing plays them.
 - The layout follows ORI's published plan (one packet for each voice frame, the callsign as label, a directory once a second), but nobody at ORI has checked it. `check.py` compares it with Wireshark's decoder.
