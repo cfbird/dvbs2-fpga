@@ -63,10 +63,10 @@ def run_one(case):
         y.tofile(d + "/s")
         m_args = [W + "/model", d + "/s", d + "/m", "open=1"]
         if pace: m_args.append(f"deaf={5361 // pace}")
-        m = subprocess.run(m_args, capture_output=True, text=True).stdout.strip()
+        m = subprocess.run(m_args, capture_output=True, text=True, check=True).stdout.strip()
         v_args = [W + "/run_symbols", d + "/s", d + "/v", str(stall)]
         if pace: v_args.append(str(pace))
-        v = subprocess.run(v_args, capture_output=True, text=True).stdout.strip()
+        v = subprocess.run(v_args, capture_output=True, text=True, check=True).stdout.strip()
         a, b = np.fromfile(d + "/m.llr", np.int8), np.fromfile(d + "/v", np.int8)
     n = min(len(a), len(b)); diff = int((a[:n] != b[:n]).sum())
     fw_m = m.split("frequency word ")[1].split(",")[0]

@@ -17,7 +17,7 @@ def ori_scale(pls, s):
     """Scale payload symbols to ORI outer-ring = 1 convention while keeping PLHEADER and pilots at unit amplitude."""
     f, r, b, p = M[pls]
     if b < 4: return s
-    _, _, np_, L, _, _ = T[pls]
+    np_, L = T[pls][2:4]
     if b == 4: g = G16[r]; k = np.sqrt((1.0 / (g * g) + 3.0) / 4.0)
     else: g1, g2 = G32[r]; k = np.sqrt((1.0 / (g2 * g2) + 3.0 * (g1 / g2) ** 2 + 4.0) / 8.0)
     mask = np.ones(L, bool); mask[:90] = False
@@ -37,8 +37,8 @@ ROLL = float(open(H + "/../tables.h").readline().split()[-1])      # what gen_ta
 def channel(s, esn0, cfo=0., ppm=0., pn=0., drift=0., rms=1500., lead=1000, seed=1, roll=ROLL):
     """Symbols -> 16-bit samples, 2 per symbol.  cfo and drift in turns per symbol (per symbol); pn: phase walk in rad per root symbol."""
     from scipy.signal import upfirdn
-    g = np.random.default_rng(seed); s = np.concatenate([g.choice([1, 1j, -1, -1j], lead), s, g.choice([1, 1j, -1, -1j], 300)]); t = np.arange(-24 * 4, 24 * 4 + 1) / 4; h = rrc(t, roll); h /= np.sqrt((h ** 2).sum() / 2)    # so that the matched filter at 2 samples per symbol sees Es = 1 for unit symbols
-    x = upfirdn(h, s, 4); n = np.arange(int((len(x) - 8) / 2)); t = 2 * n * (1 + ppm * 1e-6) + 2 + g.random(); t = t[t < len(x) - 4]; k = np.floor(t).astype(int); d = t - k; n = n[:len(t)]
+    g = np.random.default_rng(seed); s = np.concatenate([g.choice([1, 1j, -1, -1j], lead), s, g.choice([1, 1j, -1, -1j], 300)]); t = np.arange(-100 * 4, 100 * 4 + 1) / 4; h = rrc(t, roll); h /= np.sqrt((h ** 2).sum() / 2)    # so that the matched filter at 2 samples per symbol sees Es = 1 for unit symbols
+    x = upfirdn(h, s, 4)[76 * 4:]; n = np.arange(int((len(x) - 8) / 2)); t = 2 * n * (1 + ppm * 1e-6) + 2 + 4 * g.random(); t = t[t < len(x) - 4]; k = np.floor(t).astype(int); d = t - k; n = n[:len(t)]
     y = -d * (d - 1) * (d - 2) / 6 * x[k - 1] + (d + 1) * (d - 1) * (d - 2) / 2 * x[k] - (d + 1) * d * (d - 2) / 2 * x[k + 1] + (d + 1) * d * (d - 1) / 6 * x[k + 2]
     ph = 2 * np.pi * ((cfo * n / 2 + drift * (n / 2) ** 2 / 2) % 1) + g.random() * 6; ph = ph + np.cumsum(g.standard_normal(len(n))) * pn / np.sqrt(2) if pn else ph; y = y * np.exp(1j * ph); P = np.mean(abs(y[2 * lead:-2 * lead or None]) ** 2)
     N = P * 2 / 10 ** (esn0 / 10); y = y + np.sqrt(N / 2) * (g.standard_normal(len(y)) + 1j * g.standard_normal(len(y)))        # noise over the whole 2 samples per symbol

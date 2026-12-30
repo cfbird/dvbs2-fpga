@@ -18,7 +18,7 @@ if gaps:
 else:
     s = np.concatenate([S[p][0][i] for p, i in seq])
 with tempfile.TemporaryDirectory(dir="/dev/shm") as d:
-    channel(s, e, cfo=.01, ppm=30., pn=.0015).tofile(d + "/x"); r = subprocess.run([W + "sim_b210_soft", d + "/x", d + "/o", str(int(round(per * 100))), "25", d + "/ts", d + "/soft"], capture_output=True, text=True); print(r.stdout.strip(), r.stderr.strip())
+    channel(s, e, cfo=.01, ppm=30., pn=.0015).tofile(d + "/x"); r = subprocess.run([W + "sim_b210_soft", d + "/x", d + "/o", str(int(round(per * 100))), "25", d + "/ts", d + "/soft"], capture_output=True, text=True, check=True); print(r.stdout.strip(), r.stderr.strip())
     L = [l.split() for l in open(d + "/o")]; soft = open(d + "/soft", "rb").read(); best = None
     D = int(5361 / per / 2)      # the receiver looks at a header for 5361 clocks, D symbols; coarse & fine frequency changes and timing leak all fire at fixed symbols, with only front-end pipeline lag
     for lag in range(int(40 / per) + 3):

@@ -29,22 +29,23 @@ The receiver for radios with a Zynq-7020 and an AD9361, first of all the [PlutoS
 
 With `SOFT_MODE = true` it leaves out the decoder and gives soft bits instead.
 
-At 100 MHz the receiver takes up to 6.25 million symbols per second when all frames have pilots (16 clocks per symbol). 
+At 100 MHz the receiver takes up to 6.25 million symbols per second when all frames have pilots (16 clocks per symbol); for roll-offs below 0.15 it is 4.16 million (24 clocks), or the same as before with `LANES = 10`, which has not been tried as a whole.
 ## Size and speed
 
 Vivado 2022.2, placed and routed for the XC7Z020-2, the block alone:
 
 | Version | Clock reached | LUT | Block RAM | DSP |
 |---|---|---|---|---|
-| `P=18`, all frames | 125 MHz | 24,625 (46 %) | 90 (64 %) | 60 (27 %) |
-| `P=36`, `PILOTS_ONLY=true` | 125 MHz | 24,615 (46 %) | 85.5 (61 %) | 59 (27 %) |
+| `P=18`, all frames | 125 MHz | 24,866 (47 %) | 90 (64 %) | 61 (28 %) |
+| `P=36`, `PILOTS_ONLY=true` | 125 MHz | 24,841 (47 %) | 85.5 (61 %) | 60 (27 %) |
+| the same for roll-off 0.05 | 125 MHz | 25,162 (47 %) | 85.5 (61 %) | 60 (27 %) |
 | soft bits, no decoder (before the last savings) | 100 MHz | 17,960 (34 %) | 9.5 (7 %) | 63 (29 %) |
 
 **Recommended for the R2:** `P=36`, `FIFO_AB=15`, `PILOTS_ONLY=true`. `P=36` decodes twice as many bits at a time, which 32APSK needs at the highest rates. In simulation the decoder gives the same result as the model with all 34 codes. `PILOTS_ONLY` leaves out the part that follows the carrier through frames without pilots. That saves about 6,000 LUT. The receiver still recognizes such frames and steps over them.
 
-143 MHz is just missed (by 0.2 ns).
+143 MHz was just missed (by 0.2 ns) with the receiver of 2026-12-29.
 
-Inside the PlutoSky R2's own design, next to the radio: 37,820 LUT (71 %), 88.5 block RAMs (63 %) and 153 DSP (70 %) for everything, timing met. See [`plutosky-r2.md`](plutosky-r2.md).
+Inside the PlutoSky R2's own design, next to the radio, with the receiver of 2026-12-29: 37,820 LUT (71 %), 88.5 block RAMs (63 %) and 153 DSP (70 %) for everything, timing met. See [`plutosky-r2.md`](plutosky-r2.md).
 
 ## Self-test design
 

@@ -1,11 +1,11 @@
 -- SPDX-License-Identifier: CERN-OHL-W-2.0
 -- Front end of the DVB-S2 receiver: about 2 samples per symbol in, symbols out.  Exact model: struct Front in model.cpp.
 --   carrier NCO and mixer -> matched filter that is also the resampler (32 positions between two samples) -> level control -> Gardner timing detector and loop
--- Samples overlap through the mixer and the post-filter loops while keeping timing and level feedback exact: with LANES = 5, 15 clocks per symbol (7.5 per sample).
+-- Samples overlap through the mixer and the post-filter loops while keeping timing and level feedback exact: with LANES = 5, 15 clocks per symbol for 25 taps, 22 for 50 taps (roll-offs below 0.15); LANES = 10 makes that 15 again.  When the timing loop pulls hard, some symbols take one sample instead of two and nearly as many clocks, so the input needs up to 3.3 % more: 15.5 and 22.7.
 library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
 use work.dvb_demod_pkg.all;
 entity dvb_front is
-  generic (LANES : positive := 5);                                -- filter taps per clock, 1, 5 or 25; two multipliers each
+  generic (LANES : positive := 5);                                -- filter taps per clock, must divide TAPS; two multipliers each
   port (
     clk, rst  : in  std_logic;
     fcw       : in  signed(31 downto 0);                          -- frequency to take off: minus 2**32 turns per sample
@@ -15,7 +15,7 @@ entity dvb_front is
     m_valid   : out std_logic;                                    -- one clock per symbol, no waiting
     m_re, m_im : out signed(11 downto 0);                         -- mean of |symbol|^2 (with noise): 2**18
     rate      : out signed(24 downto 0);                          -- timing integrator, 2**36 = one sample per sample
-    leak      : in  std_logic := '0');                            -- gently pull timing integrator toward 0 when not locked
+    leak      : in  std_logic := '0');                            -- not locked yet: fast timing loop, its integrator gently pulled toward 0
 end entity;
 architecture rtl of dvb_front is
   constant STEPS : positive := TAPS / LANES;
@@ -135,8 +135,9 @@ begin
       q := dp; if q > 2 ** 20 then q := to_signed(2 ** 20, 25); end if; q := to_signed(2 ** 18, 25) - q; er <= resize(shift_right(q, 4), 18); v_ec <= v_e;
       v_u <= '0';
       if v_ec = '1' then
-        corr <= shift_right(ec, 2); corr_wait <= '0';
-        i := resize(tint, 28) - ec; if leak = '1' then i := i - shift_right(resize(tint, 28), 10); end if;
+        corr_wait <= '0';
+        if leak = '1' then corr <= ec; i := resize(tint, 28) - ec - shift_right(resize(tint, 28), 12);      -- not locked yet: fast, and slowly forgetting
+        else corr <= shift_right(ec, 2); i := resize(tint, 28) - shift_right(ec, 3); end if;                               -- locked: slow and well damped
         if i > 2 ** 24 then i := to_signed(2 ** 24, 28); elsif i < -2 ** 24 then i := to_signed(-2 ** 24, 28); end if; tint <= i(25 downto 0);
         upd <= g * er; v_u <= '1';
       end if;

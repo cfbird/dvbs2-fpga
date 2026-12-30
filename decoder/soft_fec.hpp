@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: CERN-OHL-W-2.0
-// The decoder (LDPC, BCH, baseband scrambling) in software, for receivers that hand over soft bits.  The same whole numbers as model.py and ldpc_dec.vhd: 6-bit soft bits, 8-bit sums, layered min-sum with offset 1.
+// The decoder (LDPC, BCH, baseband scrambling) in software, for receivers that hand over soft bits.  The same whole numbers as model.py and ldpc_dec.vhd: 6-bit soft bits, 9-bit sums, layered min-sum with offset 1.
 #pragma once
 #include "soft_tables.h"
 #include <algorithm>
@@ -30,7 +30,7 @@ public:
         sums.assign(G * Z, 0); msgs.assign(edges, row_t{}); int16_t* A = sums.data(); passes = most;
         for (int i = 0; i < k; i++) A[i] = llr[i];
         for (int l = 0; l < c.layers; l++) for (int i = 0; i < Z; i++) A[k + l * Z + i] = llr[k + i * c.layers + l];
-        const vec one = vec{} + 1, top = vec{} + 31, most_sum = vec{} + 127;
+        const vec one = vec{} + 1, top = vec{} + 31, most_sum = vec{} + 255;
         for (int it = 0; it < most && !done; it++) {
             row_t* R = msgs.data(); const uint32_t* e = SOFT_EDGES + c.first;
             for (int l = 0; l < c.layers && !done; l++) {

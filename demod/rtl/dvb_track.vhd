@@ -61,6 +61,7 @@ architecture rtl of dvb_track is
   function sel_pos(cond : boolean; a, b : positive) return positive is begin if cond then return a; else return b; end if; end;
   constant XAW : positive := sel_pos(PILOTS_ONLY, 32, 48);
   constant XBW : positive := sel_pos(PILOTS_ONLY, 17, 20);
+  constant JD : positive := 109 + (TAPS + 1) / 4;             -- symbols from the middle of a header to the one from which on its frequency holds: with the delay of the filter
   signal a_start, a_done : std_logic; signal a_re, a_im : signed(41 downto 0); signal a_ang : unsigned(15 downto 0);
   signal hang, nang, lang, dl : unsigned(15 downto 0); signal sl : signed(27 downto 0); signal lead : signed(7 downto 0); signal slp : signed(35 downto 0); signal dist : unsigned(16 downto 0);
   signal d_start, d_done, d_neg : std_logic; signal d_num : unsigned(35 downto 0); signal d_den : unsigned(29 downto 0); signal d_rem : unsigned(30 downto 0); signal d_cnt : natural range 0 to 36;
@@ -70,7 +71,7 @@ architecture rtl of dvb_track is
   signal lzr, lzi : signed(16 downto 0); signal lp : unsigned(23 downto 0); signal sr, si : signed(33 downto 0); signal m2 : unsigned(33 downto 0); signal ax, ay : unsigned(16 downto 0); signal mm : unsigned(16 downto 0); signal mg : unsigned(17 downto 0); signal mpr : unsigned(33 downto 0); signal mgh : unsigned(27 downto 0); signal rs : signed(25 downto 0);
   signal ssm : unsigned(21 downto 0); signal srs : unsigned(29 downto 0); signal nk : unsigned(17 downto 0); signal kq : unsigned(15 downto 0);
   signal p_pay : unsigned(21 downto 0); signal have_p, pay_ret : std_logic; signal pay_pls : std_logic_vector(7 downto 0); signal n0_q4 : unsigned(25 downto 0);
-  signal sq_x : unsigned(25 downto 0); signal sq_q : unsigned(12 downto 0); signal sq_r : unsigned(14 downto 0); signal sq_n : natural range 0 to 13; signal sp_m : unsigned(26 downto 0); signal amp : unsigned(10 downto 0); signal kq_pay : unsigned(15 downto 0);
+  signal sq_x : unsigned(25 downto 0); signal sq_q : unsigned(12 downto 0); signal sq_r : unsigned(14 downto 0); signal sq_n : natural range 0 to 13; signal sp_m : unsigned(26 downto 0); signal amp : unsigned(10 downto 0); signal kq_pay : unsigned(15 downto 0); signal ksm, kso : unsigned(15 downto 0); signal ksp : unsigned(22 downto 0);
   function clamp9(y : signed(11 downto 0)) return signed is variable t : signed(12 downto 0); begin t := resize(y, 13) + 4; t := shift_right(t, 3); if t > 255 then return to_signed(255, 9); elsif t < -256 then return to_signed(-256, 9); else return resize(t, 9); end if; end;
   -- frames without pilots
   function rsh8(x : signed(31 downto 0)) return std_logic_vector is variable t : unsigned(23 downto 0); begin t := unsigned(x(23 downto 0)) + 128; return std_logic_vector(t(23 downto 8)); end;
@@ -160,6 +161,13 @@ begin
     end if;
   end process;
   head : entity work.dvb_header port map (clk, rst, h_start, h_search, h_first, h_busy, h_rd, h_addr, signed(ram_q(17 downto 9)), signed(ram_q(8 downto 0)), h_done, h_pls, h_step, h_like, h_pow, h1r, h1i, h3r, h3i, hzr, hzi);
+  process (clk) variable r : unsigned(16 downto 0); begin         -- scale of the soft bits for this mode's code: kq or kq_pay times md.scale / 64, ready 3 clocks later (from KNOWN_1 to KNOWN_5 at the latest)
+    if rising_edge(clk) then
+      if is_apsk = '1' then ksm <= kq_pay; else ksm <= kq; end if;
+      ksp <= ksm * to_unsigned(md.scale, 7);
+      r := ksp(22 downto 6) + ("0" & ksp(5)); if r(16) = '1' then kso <= (others => '1'); else kso <= r(15 downto 0); end if;
+    end if;
+  end process;
   vec : entity work.cordic_vec generic map (42) port map (clk, rst, a_start, a_re, a_im, a_done, a_ang);
   process (clk) variable t : unsigned(30 downto 0); begin         -- division: d_num becomes d_num / d_den
     if rising_edge(clk) then
@@ -179,7 +187,7 @@ begin
     end if;
   end process;
   ------------------------------------------------------------ the worker: one thing after the other
-  process (clk) variable u : unsigned(17 downto 0); variable left : natural range 0 to 2047; variable u27 : unsigned(26 downto 0); variable s34 : signed(33 downto 0); variable s18 : signed(17 downto 0); variable ks : unsigned(15 downto 0); variable u24 : unsigned(23 downto 0); variable u26 : unsigned(25 downto 0); variable u25 : unsigned(24 downto 0); variable sq_rem, sq_tri : unsigned(14 downto 0); variable age_s, hdr_age, pend_age : unsigned(16 downto 0); variable lim_c : unsigned(9 downto 0); variable bg_win, bg_busy, pil_ok : boolean; variable skip_v : std_logic; begin
+  process (clk) variable u : unsigned(17 downto 0); variable left : natural range 0 to 2047; variable u27 : unsigned(26 downto 0); variable s34 : signed(33 downto 0); variable s18 : signed(17 downto 0); variable u24 : unsigned(23 downto 0); variable u26 : unsigned(25 downto 0); variable u25 : unsigned(24 downto 0); variable sq_rem, sq_tri : unsigned(14 downto 0); variable age_s, hdr_age, pend_age : unsigned(16 downto 0); variable lim_c : unsigned(9 downto 0); variable bg_win, bg_busy, pil_ok : boolean; variable skip_v : std_logic; begin
     if rising_edge(clk) then
       h_start <= '0'; h_from_q <= '0'; pend_set <= '0'; bg_clr_pre <= '0'; bg_jump <= '0'; a_start <= '0'; d_start <= '0'; j_valid <= '0'; clr_due <= '0'; clr_pil <= '0'; frame <= '0'; missed <= '0'; b_start <= '0'; b_next <= '0'; b_flush <= '0'; b_clear <= '0'; b_abort <= '0'; overrun <= '0'; x_go <= '0';
       late <= '0'; if since(16) = '0' and since >= 154 then late <= '1'; end if; if jset = '1' and late = '1' then f <= f - jump; jset <= '0'; end if;      -- 64 symbols after the header
@@ -307,10 +315,9 @@ begin
           else slp <= shift_left(resize(sl, 36), 6) - shift_left(resize(sl, 36), 2); t3(35 downto 0) <= shift_left(resize(sl, 36), 5) - resize(sl, 36); st <= KNOWN_4B; end if;
         when KNOWN_4B => slp <= slp + t3(35 downto 0); st <= KNOWN_5;
         when KNOWN_5 =>
-          if is_apsk = '1' then ks := kq_pay; else ks := kq; end if;
           age_s := n - pb_pos;
           if PILOTS_ONLY then skip_v := '1'; else skip_v := not np; end if;
-          job <= (pb_a, cnt, (lang & x"0000") + unsigned(resize(shift_right(slp, 1), 32)), sl, ks, amp, to_unsigned(cnum, 6), bps, ring, firstrun, is_hdr, skip_v);
+          job <= (pb_a, cnt, (lang & x"0000") + unsigned(resize(shift_right(slp, 1), 32)), sl, kso, amp, to_unsigned(cnum, 6), bps, ring, firstrun, is_hdr, skip_v);
           if good = '1' and (age_s >= 2040 or (not PILOTS_ONLY and np_over = '1')) then
             overrun <= '1'; if not PILOTS_ONLY and np = '1' then np_over <= '1'; b_abort <= '1'; b_clear <= '1'; b_flush_on <= '0'; end if;
             if is_hdr = '1' or (not PILOTS_ONLY and intail = '1') then st <= FREQ_END; else lang <= nang; if PILOTS_ONLY or np = '0' then st <= LEV_1; else st <= READY; end if; end if;
@@ -419,12 +426,12 @@ begin
         when MISS_1 => x_a <= resize(sl, XAW); x_b <= resize(dist, XBW); x_go <= '1'; st <= MISS_2;
         when MISS_2 => if x_done = '1' then hang <= lang + unsigned(x_p(31 downto 16)); x_a <= (others => '0'); x_go <= '1'; st <= BEGIN_0; end if;
         when FREQ_END => young <= '0';
-          if age = 0 then good <= '0'; else good <= '1'; end if; h0 <= hstart; x_a <= resize(jump, XAW); x_b <= to_unsigned(115, XBW); x_go <= '1'; st <= BEGIN_0;
+          if age = 0 then good <= '0'; else good <= '1'; end if; h0 <= hstart; x_a <= resize(jump, XAW); x_b <= to_unsigned(JD, XBW); x_go <= '1'; st <= BEGIN_0;
           if ok = '1' then miss <= 0;
           else m_pls <= cur_pls; miss <= miss + 1; if miss >= 1 then good <= '0'; end if; if (not PILOTS_ONLY and np = '1') or md.pilots /= 0 then x_go <= '0'; st <= MISS_1; end if; if miss = 4 then lk <= SEARCH; pend <= '0'; bg_allow <= '0'; lset <= '0'; f_leak <= '1'; st <= READY; end if; end if;
         when FOUND_ANG => if a_done = '1' then hang <= a_ang; x_a <= (others => '0'); x_go <= '1'; st <= BEGIN_0; end if;
         ---------------- a frame begins
-        when BEGIN_0 => a0 <= hang + unsigned(x_p(30 downto 15)); if x_done = '1' then st <= BEGIN_1; end if;      -- phase as if the frequency had changed at the header: 115 symbols from its middle to the change
+        when BEGIN_0 => a0 <= hang + unsigned(x_p(30 downto 15)); if x_done = '1' then st <= BEGIN_1; end if;      -- phase as if the frequency had changed at the header: JD symbols from its middle to the change
         when BEGIN_1 => lang <= a0; if jump /= 0 then jset <= '1'; end if; if lk = LOCK then lset <= '1'; lval <= not ok; end if; if ok = '1' then ssm <= ssm - shift_right(ssm, 2); srs <= srs - shift_right(srs, 2); nk <= nk - shift_right(nk, 2); end if; cur_pls <= m_pls; is_hdr <= '1';
           c3r <= h3r(17 downto 3); c3i <= h3i(17 downto 3); c1r <= h1r(17 downto 3); c1i <= h1i(17 downto 3); lzr <= hzr(18 downto 2); lzi <= hzi(18 downto 2); lp <= h_pow; st <= BEGIN_2;
         when BEGIN_2 => loud <= '0'; st <= BEGIN_3;

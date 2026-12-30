@@ -9,7 +9,7 @@ P = [int(v) for v in sys.argv[1].split(",")]; e = float(sys.argv[2]); F = int(sy
 k = -(-F // len(P)); S = {p: frames(p, k) for p in P}; seq = [(p, i) for i in range(k) for p in P][:F]; s = np.concatenate([S[p][0][i] for p, i in seq]); sent = [np.packbits(S[p][2][i]).tobytes() for p, i in seq]
 g = np.random.default_rng(1); ts = {g.integers(0, 256, 187, dtype=np.uint8).tobytes(): j for j in range((k + 2) * 64800 // 1504 + 10)}      # the packets signals.frames() sends
 with tempfile.TemporaryDirectory(dir="/dev/shm") as d:
-    channel(s, e, cfo=.01, ppm=30., pn=.0015).tofile(d + "/x"); r = subprocess.run([H + "/../../decoder/work/" + os.environ.get("SIM", "sim_b210"), d + "/x", d + "/o", str(int(per * 100)), "25", d + "/ts"], capture_output=True, text=True); L = [l.split() for l in open(d + "/o")]; t = open(d + "/ts", "rb").read()
+    channel(s, e, cfo=.01, ppm=30., pn=.0015).tofile(d + "/x"); r = subprocess.run([H + "/../../decoder/work/" + os.environ.get("SIM", "sim_b210"), d + "/x", d + "/o", str(int(per * 100)), "25", d + "/ts"], capture_output=True, text=True, check=True); L = [l.split() for l in open(d + "/o")]; t = open(d + "/ts", "rb").read()
 got = [bytes.fromhex(l[6]) for l in L if l[1] == "1" and l[2] == "1"]; pk = [ts.get(t[j + 1:j + 188], -1) for j in range(0, len(t), 188)]
 print(r.stdout.strip(), r.stderr.strip()); print(f"PLS {sys.argv[1]}, {e} dB: {len(L)} frames, {len(got)} called right, {sum(b in sent for b in got)} exactly as sent; {len(pk)} packets, {sum(j >= 0 for j in pk)} exactly as sent, {'without a gap' if len(P) == 1 and pk and pk == list(range(pk[0], pk[0] + len(pk))) else 'order not checked' if len(P) > 1 else 'WITH GAPS'}")
 sys.exit(not got or not all(b in sent for b in got) or not pk or -1 in pk)

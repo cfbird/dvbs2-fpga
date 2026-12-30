@@ -46,7 +46,7 @@ def one(job):
         subprocess.run([W + "/model", d + "/x", d + "/a", "dump=1", "tu=100000"], check=True, capture_output=True)
         np.loadtxt(d + "/a.symbols", np.int16).tofile(d + "/s")
         env = dict(os.environ, MARKS=d + "/marks")
-        v = subprocess.run([W + "/run_symbols", d + "/s", d + "/v", str(stall), str(pace)], capture_output=True, text=True, env=env).stdout.strip()
+        v = subprocess.run([W + "/run_symbols", d + "/s", d + "/v", str(stall), str(pace)], capture_output=True, text=True, check=True, env=env).stdout.strip()
         marks = [l.split() for l in open(d + "/marks")]
     err = []; opened = None; n_ok = 0
     for m in marks:

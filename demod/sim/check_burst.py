@@ -16,7 +16,7 @@ def one(j):
         channel(np.concatenate(x + [np.zeros(300)]), e, cfo=float(g.uniform(-.0015, .0015)), ppm=float(g.uniform(-20, 20)), pn=.0005, seed=seed).tofile(d + "/x")
         subprocess.run([W + "/model", d + "/x", d + "/a", "dump=1", "tu=100000"], check=True, capture_output=True); np.loadtxt(d + "/a.symbols", np.int16).tofile(d + "/s")
         subprocess.run([W + "/model", d + "/s", d + "/m", "open=1", f"deaf={5361 // pace}"], check=True, capture_output=True)
-        v = subprocess.run([W + "/run_symbols", d + "/s", d + "/v", "0", str(pace)], capture_output=True, text=True).stdout
+        v = subprocess.run([W + "/run_symbols", d + "/s", d + "/v", "0", str(pace)], capture_output=True, text=True, check=True).stdout
         a, b = np.fromfile(d + "/m.llr", np.int8), np.fromfile(d + "/v", np.int8); q = [int(l.split()[3]) for l in open(d + "/m.frames")]
     k = min(len(a), len(b)); diff = int((a[:k] != b[:k]).sum()); nv = int(v.split(" frames,")[0].split()[-1]); bad = diff > 0 or len(a) != len(b) or nv != len(q) or not q or "LOST" in v
     lost = [F - sum(any(abs(h - 1000 - s - i * L) < 60 for h in q) for i in range(F)) for s in at]      # 1000: symbols before the signal

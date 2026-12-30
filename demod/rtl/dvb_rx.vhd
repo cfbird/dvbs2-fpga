@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: CERN-OHL-W-2.0
 -- DVB-S2 / S2X receiver, QPSK and 8PSK (16APSK and 32APSK too with APSK = true), with and without pilots: samples from the radio (about 2 per symbol, signal in the middle) in, baseband frames out.
--- Every frame may have another mode.  Clocks per symbol needed with LANES = 5: 16 if all frames have pilots, otherwise 41; the decoder uses whatever time the frames leave it (at most MAX_ITER iterations).
+-- Every frame may have another mode.  Clocks per symbol needed with LANES = 5: 16 if all frames have pilots (24 with the 50 taps for roll-offs below 0.15), otherwise 41; the decoder uses whatever time the frames leave it (at most MAX_ITER iterations).
 library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
 entity dvb_rx is
   generic (LANES : positive := 5; P : positive := 18; FIFO_AB : positive := 13; APSK : boolean := false; PILOTS_ONLY : boolean := false);

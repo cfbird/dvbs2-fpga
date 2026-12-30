@@ -39,21 +39,21 @@ static i64 wrap16(i64 a) { return (int16_t)(uint16_t)(a & 0xFFFF); }
 // ---------------------------------------------------------------- front end: samples in, symbols out
 struct Front {
     uint32_t ph = 0; i32 fcw = 0;                              // NCO, 2^32 = one turn per sample
-    C dl[25] = {}; i64 nxt = 0, tint = 0; bool mid = true;     // resampler: time to the next output in 2^-24 samples; timing integrator
+    C dl[TAPS] = {}; i64 nxt = 0, tint = 0; bool mid = true;     // resampler: time to the next output in 2^-24 samples; timing integrator
     i64 gacc = 1 << 27; C ym{0, 0}, yk1{0, 0}; i64 corr1 = 0;
-    int k1 = 2, k2 = 12; i64 lasterr = 0; bool leak = false;
+    int k2 = 12; i64 lasterr = 0; bool leak = false;           // leak: not locked yet, so a fast loop that forgets; once locked a slow and well damped one (steep edges give the timing detector little to go by)
     i32 nextf = 0; int wait = -1;                              // a frequency on its way: samples until it is used
     template <class F> void sample(C x, F out) {
         if (wait >= 0 && wait-- == 0) fcw = nextf;
-        C r = rot(x, ph >> 16); ph += (uint32_t)fcw; for (int i = 24; i; i--) dl[i] = dl[i - 1]; dl[0] = r;
+        C r = rot(x, ph >> 16); ph += (uint32_t)fcw; for (int i = TAPS - 1; i; i--) dl[i] = dl[i - 1]; dl[0] = r;
         nxt -= 1 << 24;
         while (nxt < 0) {
-            int p = ((nxt + (1 << 24)) >> 19) & 31; i64 ar = 0, ai = 0; for (int i = 0; i < 25; i++) { ar += dl[i].re * RRC[p][i]; ai += dl[i].im * RRC[p][i]; }
+            int p = ((nxt + (1 << 24)) >> 19) & 31; i64 ar = 0, ai = 0; for (int i = 0; i < TAPS; i++) { ar += dl[i].re * RRC[p][i]; ai += dl[i].im * RRC[p][i]; }
             i64 g = gacc >> 12; C y = { clampi(rsh(clampi(rsh(ar, 11), 131071) * g, 15), 2047), clampi(rsh(clampi(rsh(ai, 11), 131071) * g, 15), 2047) };
             nxt += (1 << 24) + (tint >> k2) - corr1; corr1 = 0;                         // the correction from the symbol before takes effect here
             if (mid) ym = y;
             else {
-                i64 e = (y.re - yk1.re) * ym.re + (y.im - yk1.im) * ym.im; e = clampi(e, (1 << 20) - 1); corr1 = e >> k1; i64 tn = tint - e - (leak ? (tint >> 10) : 0); tint = std::max<i64>(-(1 << 24), std::min<i64>(1 << 24, tn)); yk1 = y; lasterr = e;
+                i64 e = (y.re - yk1.re) * ym.re + (y.im - yk1.im) * ym.im; e = clampi(e, (1 << 20) - 1); corr1 = leak ? e : e >> 2; i64 tn = tint - (leak ? e + (tint >> 12) : e >> 3); tint = std::max<i64>(-(1 << 24), std::min<i64>(1 << 24, tn)); yk1 = y; lasterr = e;
                 i64 pw = y.re * y.re + y.im * y.im, er = (1 << 18) - std::min<i64>(pw, 1 << 20); gacc += (g * (er >> 4)) >> 12; gacc = std::max<i64>(1 << 17, std::min<i64>((1 << 29) - 1, gacc));
                 out(y);
             }
@@ -165,7 +165,7 @@ struct Tracker {
     i64 lastang = 0, lastang0 = 0, lastpos2 = 0, slope = 0; C cp{0, 0}, zl{0, 0};  i64 SM = 0, RS = 0, nk = 0; i64 segstart = 0; Gold gr; i64 kq = 0; bool haveK = false; std::vector<int8_t> out;
     // APSK payload amplitude & scale: pd (32u), nd (15u), p_pay (22u Q4), amp (11u), kq_pay (16u), E_ring[3] (20u)
     i64 pd = 0, nd = 0, p_pay = 0, amp = 0, kq_pay = 0, E_ring[3] = { 0, 0, 0 }; bool haveP = false; int pay_pls = -1;
-    int fineage = 0; bool good = false, loud = false; i64 pw1 = 0; const int ND = 64, JD = ND + (int)par("jd", 51);     // a new frequency is used from symbol ND after a header on: that is JD symbols after the middle of the header, with the delay of the front end
+    int fineage = 0; bool good = false, loud = false; i64 pw1 = 0; const int ND = 64, JD = ND + (int)par("jd", 45 + (TAPS + 1) / 4);     // a new frequency is used from symbol ND after a header on: that is JD symbols after the middle of the header, with the delay of the front end
     int TU = (int)par("tu", 57), TC = (int)par("tc", 434), TL = (int)par("tl", 260), TJ = (int)par("tj", 608), DEAF = (int)par("deaf", 0), LATE = (int)par("late", 0), LAG = (int)par("lag", 0), SHOW = (int)par("show", 0);      // deaf: symbols after a possible header in which the header decoder is busy (5361 clocks); late: samples more that still get the old frequency; lag: the same for the corrections in every frame, 1 at 42 clocks per symbol, 0 at 84; show=1: the numbers of every header, as the chip reports them
     bool h_busy = false, pend = false, v_busy = false, bg_allow = false, f_leak = true, lset = false, lval = false, fset = false; i64 h_done_n = 0, h_hstart = 0, pend_hstart = 0, pend_mag = 0, v_done_n = 0, f_due = 0, f_df = 0; int leak_opt = -1; Hdr h_res{};
     i32 fw = 0; bool openloop = false;
@@ -188,7 +188,7 @@ struct Tracker {
     }
     void segment(i64 first, int count, int posfirst, i64 phi, i64 dphi, int D, i64 lead2) {   // data symbols first .. first+count-1; phi: phase at the known block before; dphi over D symbols; lead2: 2 * distance from there to the first
         i64 sl = D ? (dphi < 0 ? -((-dphi << 16) / D) : (dphi << 16) / D) : slope; slope = sl; i64 a = (phi << 16) + (sl * lead2 >> 1); int extra = md.bps == 3 ? 4096 : 0; (void)posfirst;     // sl: 2^32 = one turn per symbol
-        i64 ks = md.bps >= 4 ? kq_pay : kq;
+        i64 ks = std::min<i64>(65535, rsh((md.bps >= 4 ? kq_pay : kq) * md.scale, 6));                  // the scale that suits the code
         for (int i = 0; i < count; i++) {
             C r = unscramble(ring[(first + i) & 2047], gr.next()); i64 an = ((a + 32768) >> 16); C y = rot({ r.re * 8, r.im * 8 }, (8192 - an - extra) & 0xFFFF); a += sl;
             i64 q[5]; demap(y, md, ks, E_ring, q); for (int b = 0; b < md.bps; b++) out.push_back((int8_t)q[b]);

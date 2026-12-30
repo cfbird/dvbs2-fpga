@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: CERN-OHL-W-2.0
--- LDPC decoder for DVB-S2 / S2X: layered offset min-sum, P checks at a time, integer arithmetic (6-bit input, 8-bit totals, 5-bit message size + sign).
+-- LDPC decoder for DVB-S2 / S2X: layered offset min-sum, P checks at a time, integer arithmetic (6-bit input, 9-bit totals, 5-bit message size + sign).
 --
 -- A layer is 360 checks; each of its connections is one group of 360 bits, rotated.  Every connection takes S = 360 / P clocks, and every layer is gone through twice:
 --   pass 1 reads the bit totals, takes off what this layer said last time, and collects smallest, second smallest, whose it is, and the sign product;
@@ -32,6 +32,8 @@ end entity;
 architecture rtl of ldpc_dec is
   constant S : positive := 360 / P;
   constant ADDRS : positive := MAX_GROUPS * S;
+  constant TW : positive := 9;                                    -- bits of a total.  With 8 the short codes 3/5 to 5/6 lose a frame now and then far above their threshold: a total that was cut off comes out wrong when the old message is taken off again
+  constant TMAX : positive := 2 ** (TW - 1) - 1;
   subtype lane_t is natural range 0 to P - 1;
   subtype word_t is natural range 0 to S - 1;
   subtype addr_t is natural range 0 to ADDRS - 1;
@@ -69,7 +71,7 @@ architecture rtl of ldpc_dec is
   signal ok, stop : std_logic;
 
   -- bit totals
-  type app_t is array (0 to P - 1) of signed(7 downto 0);
+  type app_t is array (0 to P - 1) of signed(TW - 1 downto 0);
   type addrs_t is array (0 to P - 1) of addr_t;
   signal ra, wa : addrs_t := (others => 0); signal we : std_logic_vector(0 to P - 1) := (others => '0');
   signal raw, wd, x5, a6, a7, a8, ap9, y10 : app_t;
@@ -87,7 +89,7 @@ architecture rtl of ldpc_dec is
   signal sgn_q, sgn_d : std_logic_vector(P - 1 downto 0); signal sgn_ra, sgn_a6, sgn_wa : natural range 0 to MAX_EDGES * S - 1; signal sgn_we : std_logic := '0';
   signal v2c_q, v2c_d : std_logic_vector(P - 1 downto 0); signal v2c_ra, v2c_wa : natural range 0 to 32 * 2 ** WB - 1; signal v2c_we : std_logic;
   type msg_t is array (0 to P - 1) of signed(5 downto 0); signal old7, new7 : msg_t;
-  type dif_t is array (0 to P - 1) of signed(8 downto 0); signal d8 : dif_t;
+  type dif_t is array (0 to P - 1) of signed(TW downto 0); signal d8 : dif_t;
   type size_t is array (0 to P - 1) of unsigned(4 downto 0); signal mag9 : size_t;
   signal sg9, hb9, fl9 : std_logic_vector(0 to P - 1);
 
@@ -132,7 +134,7 @@ architecture rtl of ldpc_dec is
       when others => return x * S;
     end case;
   end;
-  function rot4(v : app_t; l : lane_t; q : q_t) return signed is variable r : signed(7 downto 0) := v(l); begin
+  function rot4(v : app_t; l : lane_t; q : q_t) return signed is variable r : signed(TW - 1 downto 0) := v(l); begin
     for k in 0 to QMAX loop if q = k then r := v((l + 4 * k) mod P); end if; end loop; return r; end;
   function rot1(v : app_t; l : lane_t; r : r_t) return signed is begin
     case r is when 0 => return v(l); when 1 => return v((l + 1) mod P); when 2 => return v((l + 2) mod P); when others => return v((l + 3) mod P); end case; end;
@@ -231,9 +233,9 @@ begin
     end if;
   end process;
   lanes : for l in 0 to P - 1 generate
-    signal q : std_logic_vector(7 downto 0);
+    signal q : std_logic_vector(TW - 1 downto 0);
   begin
-    ram : entity work.ldpc_ram generic map (ADDRS, 8) port map (clk, we(l), wa(l), ra(l), std_logic_vector(wd(l)), q); raw(l) <= signed(q);
+    ram : entity work.ldpc_ram generic map (ADDRS, TW) port map (clk, we(l), wa(l), ra(l), std_logic_vector(wd(l)), q); raw(l) <= signed(q);
   end generate;
 
   ---------------------------------------------------------------- messages of the last iteration
@@ -248,7 +250,7 @@ begin
 
   ---------------------------------------------------------------- arithmetic
   process (clk)
-    variable m : unsigned(4 downto 0); variable f : std_logic_vector(14 downto 0); variable q : col_t; variable s9 : signed(9 downto 0); variable none : boolean; variable u : unsigned(8 downto 0); variable any : std_logic;
+    variable m : unsigned(4 downto 0); variable f : std_logic_vector(14 downto 0); variable q : col_t; variable s9 : signed(TW + 1 downto 0); variable none : boolean; variable u : unsigned(TW downto 0); variable any : std_logic;
   begin
     if rising_edge(clk) then
       mag_we <= c(6).v and c(6).pass2 and c(6).last; mag_wa <= mag_a6; sgn_we <= c(6).v and c(6).pass2; sgn_wa <= sgn_a6;
@@ -261,13 +263,13 @@ begin
         if none then new7(l) <= (others => '0'); else new7(l) <= signed_msg(q.sg xor v2c_q(l), m); end if;
         mag_d(15 * l + 14 downto 15 * l) <= std_logic_vector(less1(q.m1)) & std_logic_vector(less1(q.m2)) & std_logic_vector(q.k); sgn_d(l) <= q.sg xor v2c_q(l);
         -- 7 -> 8: pass 1 total - old, pass 2 new - old
-        a8(l) <= a7(l); if c(7).pass2 = '1' then d8(l) <= resize(new7(l), 9) - old7(l); else d8(l) <= resize(a7(l), 9) - old7(l); end if;
+        a8(l) <= a7(l); if c(7).pass2 = '1' then d8(l) <= resize(new7(l), TW + 1) - old7(l); else d8(l) <= resize(a7(l), TW + 1) - old7(l); end if;
         -- 8 -> 9
         none := l = 0 and c(8).t = 0 and c(8).wrap = '1';
         if d8(l) < 0 then u := unsigned(-d8(l)); else u := unsigned(d8(l)); end if;
         if u > 31 or none then mag9(l) <= (others => '1'); else mag9(l) <= u(4 downto 0); end if;
-        if none then sg9(l) <= '0'; hb9(l) <= '0'; else sg9(l) <= d8(l)(8); hb9(l) <= a8(l)(7); end if;
-        s9 := resize(a8(l), 10) + d8(l); if s9 > 127 then s9 := to_signed(127, 10); elsif s9 < -127 then s9 := to_signed(-127, 10); end if; ap9(l) <= s9(7 downto 0); fl9(l) <= s9(9) xor a8(l)(7);
+        if none then sg9(l) <= '0'; hb9(l) <= '0'; else sg9(l) <= d8(l)(TW); hb9(l) <= a8(l)(TW - 1); end if;
+        s9 := resize(a8(l), TW + 2) + d8(l); if s9 > TMAX then s9 := to_signed(TMAX, TW + 2); elsif s9 < -TMAX then s9 := to_signed(-TMAX, TW + 2); end if; ap9(l) <= s9(TW - 1 downto 0); fl9(l) <= s9(TW + 1) xor a8(l)(TW - 1);
         -- 9 -> 10: collect
         q := line(S - 1)(l);
         if c(9).v = '1' and c(9).pass2 = '0' then
@@ -278,7 +280,7 @@ begin
         line(0)(l) <= q;
         -- 9 -> 10 -> 11: rotate back and write
         y10(l) <= rot4(ap9, l, spi_q(9));
-        if state = LOAD then wa(l) <= wrap1(ld(lc).addr, ADDRS); wd(l) <= resize(s_llr, 8); if l = ld(lc).lane then we(l) <= s_valid; else we(l) <= '0'; end if;
+        if state = LOAD then wa(l) <= wrap1(ld(lc).addr, ADDRS); wd(l) <= resize(s_llr, TW); if l = ld(lc).lane then we(l) <= s_valid; else we(l) <= '0'; end if;
         else
           wd(l) <= rot1(y10, l, spi_r(10)); we(l) <= c(10).v and c(10).pass2; if l < sp(10) then wa(l) <= ad1(10); else wa(l) <= ad0(10); end if;
         end if;
@@ -307,7 +309,7 @@ begin
         if m_valid_i = '1' and m_ready = '1' then sh <= sh(P - 2 downto 0) & "00000000"; cnt <= cnt - 8; left <= left - 1;
         elsif cnt < 8 and ul_busy = '0' and ul_addr < info_s then ul_busy <= '1'; ul_v(1) <= '1'; end if;
         if ul_v(3) = '1' then
-          w := sh; for i in 0 to P - 1 loop if P + 6 - cnt - i >= 0 then w(P + 6 - cnt - i) := raw(i)(7); end if; end loop; sh <= w; cnt <= cnt + P; ul_busy <= '0'; ul_addr <= ul_addr + 1;
+          w := sh; for i in 0 to P - 1 loop if P + 6 - cnt - i >= 0 then w(P + 6 - cnt - i) := raw(i)(TW - 1); end if; end loop; sh <= w; cnt <= cnt + P; ul_busy <= '0'; ul_addr <= ul_addr + 1;
         end if;
       end if;
       if rst = '1' then cnt <= 0; end if;

@@ -6,7 +6,7 @@ import sys, time
 import numpy as np
 from codes import Code
 class Dec:
-    def __init__(s, c, llr=6, app=8, msg=6, norm=-1, iters=25, scale=3, clash="change"): s.c, s.llr, s.app, s.msg, s.norm, s.iters, s.scale, s.clash = c, llr, app, msg, norm, iters, scale, clash
+    def __init__(s, c, llr=6, app=9, msg=6, norm=-1, iters=25, scale=3, clash="change"): s.c, s.llr, s.app, s.msg, s.norm, s.iters, s.scale, s.clash = c, llr, app, msg, norm, iters, scale, clash
     def quant(s, y, sig2):                                 # y: +-1/sqrt2 plus noise per component (sig2 = noise power per component)
         L = 2 * y / np.sqrt(2) / sig2; m = 2 ** (s.llr - 1) - 1; f = s.scale or m / (2.2 * 2 * .5 / sig2); return np.clip(np.rint(L * f), -m, m).astype(np.int16)
     def run(s, x):                                         # x: frames x n integers, positive = bit 0.  Returns decided bits, passes, "all checks right"

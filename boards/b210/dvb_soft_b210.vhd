@@ -10,6 +10,7 @@ entity dvb_rx_b210 is
         wr_sample, wr_ctrl : in std_logic; wdata : in std_logic_vector(31 downto 0); raddr : in std_logic_vector(7 downto 0); rdata : out std_logic_vector(63 downto 0));
 end entity;
 architecture soft of dvb_rx_b210 is
+  constant FRONT_CLOCKS : natural := 8 + 8 * work.dvb_demod_pkg.TAPS / 25;      -- clocks per symbol: 16, with 50 taps (roll-off below 0.15) 24
   signal r, stb, test, results, sv, sr, mv, mr, mf, ml, lk, fr, mi, lo : std_logic := '0'; signal iq, sq : std_logic_vector(31 downto 0) := (others => '0'); signal rc : unsigned(6 downto 0) := (others => '1');
   signal md : signed(5 downto 0); signal ps : std_logic_vector(7 downto 0); signal mc : unsigned(5 downto 0); signal mb : unsigned(2 downto 0); signal fw : signed(31 downto 0); signal rt : signed(24 downto 0); signal li : unsigned(35 downto 0); signal pw : unsigned(23 downto 0); signal sc : unsigned(15 downto 0);
   signal n_head, n_miss, n_lost, n_drop : unsigned(23 downto 0) := (others => '0'); signal nf : unsigned(7 downto 0);
@@ -58,6 +59,6 @@ begin
       if rp /= wp then out_iq <= q(to_integer(rp(3 downto 0))); rp <= rp + 1; else out_iq <= "0100" & std_logic_vector(ix) & v; if ix = 9 then ix <= (others => '0'); else ix <= ix + 1; end if; end if;
     end if;
     if r = '1' then sv <= '0'; wp <= (others => '0'); rp <= (others => '0'); n4 <= "00"; seq <= (others => '0'); begun <= '0'; mr <= '0'; nf <= (others => '0'); n_head <= (others => '0'); n_miss <= (others => '0'); n_lost <= (others => '0'); n_drop <= (others => '0'); end if;
-    if raddr(0) = '1' then rdata <= x"D5000000" & x"00" & first_v; else rdata <= (others => '0'); end if;
+    if raddr(0) = '1' then rdata <= x"D5" & std_logic_vector(to_unsigned(FRONT_CLOCKS, 8)) & std_logic_vector(to_unsigned(work.dvb_demod_pkg.ROLL_PERCENT, 8)) & x"0000" & first_v; else rdata <= (others => '0'); end if;
   end if; end process;
 end architecture;

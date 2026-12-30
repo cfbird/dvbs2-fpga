@@ -15,7 +15,7 @@ def one(j):
     x = channel(s, e, cfo=cfo, ppm=20., pn=.0015, seed=len(s) % 1000)
     with tempfile.TemporaryDirectory(dir="/dev/shm") as d:
         x.tofile(d + "/x"); subprocess.run([W + "/model", d + "/x", d + "/a", "dump=1", "tu=100000"], check=True, capture_output=True); np.loadtxt(d + "/a.symbols", np.int16).tofile(d + "/s")
-        m = subprocess.run([W + "/model", d + "/s", d + "/m", "open=1"], capture_output=True, text=True).stdout.strip(); v = subprocess.run([W + "/run_symbols", d + "/s", d + "/v", str(stall)], capture_output=True, text=True).stdout.strip(); a, b = np.fromfile(d + "/m.llr", np.int8), np.fromfile(d + "/v", np.int8)
+        m = subprocess.run([W + "/model", d + "/s", d + "/m", "open=1"], capture_output=True, text=True, check=True).stdout.strip(); v = subprocess.run([W + "/run_symbols", d + "/s", d + "/v", str(stall)], capture_output=True, text=True, check=True).stdout.strip(); a, b = np.fromfile(d + "/m.llr", np.int8), np.fromfile(d + "/v", np.int8)
     n = min(len(a), len(b)); diff = int((a[:n] != b[:n]).sum()); fw = m.split("frequency word ")[1].split(",")[0] == v.split("frequency word ")[1].split(",")[0]; bad = diff > 0 or len(a) != len(b) or not fw or "LOST" in v or " 0 frame marks" not in v or (len(a) == 0 and cfo != .003)      # .003: a whole step off, and no feedback here: only the frequency word counts
     bad = bad
     return bad, f"PLS {'+'.join(map(str, pls))}, Es/N0 {e} dB, offset {cfo}{', signal gone for %d symbols' % cut if cut else ''}, output stopped {stall} %: {'DIFFERENT' if bad else 'same'}: {len(a)} soft bits, {diff} different ({len(b)} from VHDL)\n     model: {m}\n     VHDL:  {v}"

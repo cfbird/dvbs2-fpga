@@ -9,7 +9,7 @@ import sys; from concurrent.futures import ThreadPoolExecutor
 def one(j):
     pls, F, x, o, sent, block, at = j
     with tempfile.TemporaryDirectory(dir="/dev/shm") as d:
-        x.tofile(d + "/x"); r = subprocess.run([W, d + "/x", d + "/o", "4000"] + ([str(at), str(block)] if block else []), capture_output=True, text=True); q = np.fromfile(d + "/o.llr", np.int8); ev = [l.split() for l in open(d + "/o.frames") if l[0] in "fl"]
+        x.tofile(d + "/x"); r = subprocess.run([W, d + "/x", d + "/o", "4000"] + ([str(at), str(block)] if block else []), capture_output=True, text=True, check=True); q = np.fromfile(d + "/o.llr", np.int8); ev = [l.split() for l in open(d + "/o.frames") if l[0] in "fl"]
     start = None; whole = []; cut = 0; wrong = 0
     for v in ev:
         if v[0] == "first": cut += start is not None; start = int(v[1])

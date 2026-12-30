@@ -11,7 +11,7 @@ bad = 0
 for e in map(float, a[1].split(",")):
     t0 = time.time(); x = channel(s, e, seed=seed, **ch)
     with tempfile.TemporaryDirectory(dir="/dev/shm") as d:
-        x.tofile(d + "/x"); r = subprocess.run([H + "/../../decoder/work/" + os.environ.get("RX", "run_rx"), d + "/x", d + "/o", str(int(clk * 50)), it, *block], capture_output=True, text=True); L = [l.split() for l in open(d + "/o")]
+        x.tofile(d + "/x"); r = subprocess.run([H + "/../../decoder/work/" + os.environ.get("RX", "run_rx"), d + "/x", d + "/o", str(int(clk * 50)), it, *block], capture_output=True, text=True, check=True); L = [l.split() for l in open(d + "/o")]
     ok = [l for l in L if l[1] == "1"]; got = [bytes.fromhex(l[6]) for l in ok]; right = [sent.index(g) if g in sent else -1 for g in got]; hd = sum(l[2] == "1" for l in ok)
     code_bad = sum(i >= 0 and int(l[0]) != T[seq[i][0]][4] for l, i in zip(ok, right))
     by_p = {p: sum(i >= 0 and seq[i][0] == p for i in right) for p in dict.fromkeys(P)}

@@ -4,7 +4,7 @@
 -- words, bits 31..28:  1 = bytes of a baseband frame: 27 first, 26 last, 25 both bytes used, 23..16 frame number, 15..8 first byte, 7..0 second byte
 --                      2 = end of a frame: 27 no errors left, 26 header checksum right, 25..22 bits corrected by the BCH code, 21..16 passes, 13..8 code number, 7..0 frame number
 --                      4 = nothing to send, so one of the readings: 27..24 which one, 23..0 value (see below)
--- read 1: D5 and the first reading
+-- read 1: D5, the clocks per symbol the front end needs, the roll-off in percent, 0000 and the first reading
 library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
 entity dvb_rx_b210 is
   generic (APSK : boolean := false; FIFO_AB : positive := 13);      -- APSK: the decoder takes 16APSK and 32APSK too; they need FIFO_AB = 14 at high symbol rates
@@ -12,6 +12,7 @@ entity dvb_rx_b210 is
         wr_sample, wr_ctrl : in std_logic; wdata : in std_logic_vector(31 downto 0); raddr : in std_logic_vector(7 downto 0); rdata : out std_logic_vector(63 downto 0));
 end entity;
 architecture rtl of dvb_rx_b210 is
+  constant FRONT_CLOCKS : natural := 8 + 8 * work.dvb_demod_pkg.TAPS / 25;      -- clocks per symbol: 16, with 50 taps (roll-off below 0.15) 24
   signal r, stb, test, results, sv, sr, mv, mr, ml, mo, mh, lk, fr, mi, lo : std_logic := '0'; signal iq, sq : std_logic_vector(31 downto 0) := (others => '0'); signal rc : unsigned(6 downto 0) := (others => '1'); signal passes : unsigned(5 downto 0) := to_unsigned(25, 6);
   signal md, ps : std_logic_vector(7 downto 0); signal mx : unsigned(3 downto 0); signal mt, mc : unsigned(5 downto 0); signal fw : signed(31 downto 0); signal rt : signed(24 downto 0); signal li : unsigned(35 downto 0); signal pw : unsigned(23 downto 0); signal sc : unsigned(15 downto 0);
   signal n_head, n_miss, n_lost, n_drop : unsigned(23 downto 0) := (others => '0'); signal nf : unsigned(7 downto 0);
@@ -60,6 +61,6 @@ begin
       if rp /= wp then out_iq <= q(to_integer(rp(3 downto 0))); rp <= rp + 1; else out_iq <= "0100" & std_logic_vector(ix) & v; if ix = 9 then ix <= (others => '0'); else ix <= ix + 1; end if; end if;
     end if;
     if r = '1' then sv <= '0'; wp <= (others => '0'); rp <= (others => '0'); half <= '0'; first <= '1'; tail <= '0'; mr <= '0'; nf <= (others => '0'); n_head <= (others => '0'); n_miss <= (others => '0'); n_lost <= (others => '0'); n_drop <= (others => '0'); end if;
-    if raddr(0) = '1' then rdata <= x"D5000000" & x"00" & first_v; else rdata <= (others => '0'); end if;
+    if raddr(0) = '1' then rdata <= x"D5" & std_logic_vector(to_unsigned(FRONT_CLOCKS, 8)) & std_logic_vector(to_unsigned(work.dvb_demod_pkg.ROLL_PERCENT, 8)) & x"0000" & first_v; else rdata <= (others => '0'); end if;
   end if; end process;
 end architecture;

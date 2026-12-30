@@ -68,7 +68,7 @@ In the test with 12 frames the first one only serves to find the signal; the oth
 | QPSK 1/2, 11 dB | 12, 8, 0, 8 and 12, 12, 5, 8 | 12, 12, 12, 12 |
 | 8PSK 8/9, 14 dB | 12, 9, 0, 0 and 12, 11, 0, 0 | 12, 12, 12, 12 |
 
-All 756 packets that came out with the correction were exactly as sent. The restarts come during noise, after 252,000 samples (178,000 for 8PSK). The column on the right is from the present image, seed 3; before each of the three tests another image was loaded, so that the first of the four pieces met a fresh receiver. The image for roll-off 0.35 gives the same: 12, 12, 12, 12 in all three modes.
+All 756 packets that came out with the correction were exactly as sent. The restarts come during noise, after 252,000 samples (178,000 for 8PSK). The column on the right is from the present image, seed 7; before each of the three tests another image was loaded, so that the first of the four pieces met a fresh receiver. The image for roll-off 0.35 gives the same: 12, 12, 12, 12 in all three modes.
 
 **Bursts out of silence.** Three bursts, noise only before and after each. The first frame of a burst serves to find the signal, so 27 of 30 and 12 of 15 is all there is to get. Right frames, on the chip, in the image that sends soft bits:
 
@@ -92,6 +92,8 @@ python3 boards/b210/make_test.py numbers /tmp/n.i16 /tmp/n.txt   # needs the mod
 
 The present image gives the model's numbers in 11 of 11 headers of this file, and in 12 of 12 headers of a second one (QPSK 1/4, 14 dB). The image before the correction gave them in 0 of 12. The first correction of the frequency is applied at a fixed symbol of the first frame, in the chip as in the model, so the two agree however fast the samples come. (`numbers` also tries small delays, for older images.)
 
+**Steep edges.** The image for roll-off 0.05 went through the same tests with signals of that roll-off: 21 files, 5,673 packets, all exactly as sent, and the model's numbers in 49 of 49 headers. The image for 0.20 gives the same counts with its own signals. The files: two mixes of modes, eight single modes near their limit (QPSK 1/4 at -1.7 dB, 16APSK 3/4 at 11 dB, 32APSK 9/10 at 17 dB, and others), four short ones for the headers, four starts in a row in five modes, and bursts out of silence. `make_test.py` makes the signals with the roll-off for which `gen_tables.py` was last called, so call it with that of the image first, and compile the model again.
+
 ## Over the air
 
 Bursts from a bladeRF x40 to the B210 over a few metres, with known data, so that every packet can be compared. The results are in the [README](../README.md#usrp-b210). This is the only test at full speed with a real oscillator, a real filter and real noise, and it found what no simulation had: an analog filter set too narrow by the host program.
@@ -102,7 +104,7 @@ A few metres indoors at 14 to 20 dB say nothing about range or about fading. The
 
 ISE's own report is not enough here. Ettus' constraint file lets it check the radio clock only at half its speed, so a faulty image can be called good. `boards/b210/check_timing.sh` checks the finished image at the real 56 MHz, and `build.sh` throws away an image that misses it.
 
-One clock at 56 MHz is 17.86 ns. The slowest path of the present image with the decoder (seed 3) takes 17.24 ns, that of the image with soft bits (seed 7) 17.27 ns, with no errors for setup or hold.
+One clock at 56 MHz is 17.86 ns. The slowest path of the present image with the decoder takes 17.20 ns, with 16APSK and 32APSK 17.27 ns, and that of the image with soft bits 16.14 ns, all with seed 7 and with no errors for setup or hold.
 
 ## Faults found this way
 
@@ -115,6 +117,11 @@ One clock at 56 MHz is 17.86 ns. The slowest path of the present image with the 
 | In a frame without pilots, a symbol of exactly zero right after the header could overwrite the marks of its neighbours and change the soft bits after it | a review of the code, then a test made for it | the test waited after every symbol | `check_pace.py` |
 | After lost USB data the host program could join parts of two frames and call the result right; a wrong checksum was blamed on the packet after the damaged one | a review of the code, then lost words at many places | the simulation never lost anything | frame numbers are compared now; damaged packets carry the transport error mark |
 | Several test scripts reported success whatever happened | a review of the code | nobody tests the tests | exit codes; faults put in on purpose |
+| The totals in the LDPC decoder were cut off at ±127, and some short codes then lost frames far above their threshold, about one in 30,000 | tens of millions of frames in the software version of the decoder, for all 68 modes: some curves stopped falling | the tests had a few hundred frames per point | 9-bit totals; [`research/ldpc-whole-numbers.md`](../research/ldpc-whole-numbers.md) |
+| At a roll-off of 0.05 the timing loop went over to its slow setting before it had settled. Short frames of 32APSK 3/4 were bad after one start in five | random starts, 200 for each mode | the runs at the limit had only three starts for each mode, with long frames mostly; they showed a few lost frames and nothing more | `start_model.py` for the short modes too; a stronger correction while searching. [`research/steep-edges.md`](../research/steep-edges.md) |
+| The made-up test signals began at a random moment within only a quarter of a symbol, always the same quarter | a review of the test programs | nobody tests the tests, again | `signals.py` covers the whole symbol |
+| The B210 program chose clock dividers with which the radio's own filters bend the spectrum by 1 dB, at 2 million symbols per second for example; 0.2 dB lost with 32APSK | a review, with a calculation of these filters | the simulation begins after them | multiples of 4 wherever possible |
+| With 50 filter coefficients the receiver lost samples at 22 clocks per symbol, the number the filter alone needs | the whole B210 receiver in simulation, at exactly that speed: 2 to 8 samples lost in some runs, and soft bits that differ | the filter was tested alone, and the whole receiver only at speeds with room to spare | 24 clocks per symbol is the limit now, and the tests run at it; the worst case, calculated, is 22.7 |
 | Analog filter too narrow | over the air: 8PSK without pilots lost all frames | the simulation has no analog filter | set in the host program |
 | Radio clock not fully checked by ISE | a report that did not fit the clock | the tool said "all constraints met" | `check_timing.sh` |
 
@@ -123,7 +130,7 @@ One clock at 56 MHz is 17.86 ns. The slowest path of the present image with the 
 - A restart at full speed on the chip, or in the middle of a frame; that is only covered by the simulation. The restarts on the chip came during noise, with short frames without pilots at 11 to 14 dB.
 - The netlist of anything but the front end. In the finished layout no other multiplier block of the receiver has the kind of wiring that went wrong there.
 - Range, fading and interference over the air.
-- Roll-off 0.25 on the chip.
+- Roll-offs other than 0.05, 0.20 and 0.35 on the chip. Roll-offs other than 0.20 and 0.35 over the air.
 - Lost USB data on a real B210: the reader was tested with words left out.
 - Live signals faster than 2 million symbols per second.
 - Weak live signals with the image whose own decoder takes 16APSK and 32APSK; the live test so far was one strong pass.
