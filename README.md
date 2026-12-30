@@ -44,23 +44,30 @@ In the first two, only the first frame of each burst is missing; the receiver ne
 
 ![The player's page: 64 stations with their sound levels, one of them chosen](gse/player.png)
 
+The player with 64 stations. For this picture, 5 % of the baseband frames were left out on purpose, hence the lost voice frames.
+
 ## Try it
 
 Without a radio, on Linux with git, g++, Python 3, NumPy, SciPy and GNU Radio (gr-dtv):
 
 ```sh
-./get-ori.sh                                             # fetches ORI's encoder and the code tables
+# fetches ORI's encoder and the code tables
+./get-ori.sh
 mkdir -p decoder/work build
-g++ -O2 -std=c++17 -march=native -o decoder/work/model demod/model.cpp       # the receiver's exact model
-python3 demod/sim/try_model.py 19,142 8 frames=20        # two modes in turn (PLS codes) at an Es/N0 of 8 dB, down to the decoded frames
+# the receiver's exact model
+g++ -O2 -std=c++17 -march=native -o decoder/work/model demod/model.cpp
+# two modes in turn (PLS codes) at an Es/N0 of 8 dB, down to the decoded frames
+python3 demod/sim/try_model.py 19,142 8 frames=20
 ```
 
 With a USRP B210, [UHD](https://github.com/EttusResearch/uhd) with its headers, and Xilinx ISE 14.7 for the image:
 
 ```sh
-boards/b210/build.sh                                     # the FPGA image; APSK=1 in front for 16APSK and 32APSK
+# the FPGA image; APSK=1 in front for 16APSK and 32APSK
+boards/b210/build.sh
 g++ -O2 -march=native -std=c++17 -o build/dvb_b210_rx boards/b210/dvb_b210_rx.cpp -luhd
-build/dvb_b210_rx                                        # says how to call it; it only receives, and flashes nothing
+# says how to call it; it only receives, and flashes nothing
+build/dvb_b210_rx
 ```
 
 To hear the 64 voices: [gse/](gse/#listening). To run the VHDL against the model: [docs/testing.md](docs/testing.md#all-commands).

@@ -4,14 +4,18 @@
 
 ![The player's page: 64 stations with their sound levels, one of them chosen](player.png)
 
+For this picture, 5 % of the baseband frames were left out on purpose, hence the lost voice frames.
+
 ## Listening
 
 From the top folder, once the first steps of [Try it](../README.md#try-it) are done; also needs ffmpeg, libopus and aplay. With the default roll-off of 0.20 the carrier is 391 kHz wide; for the 342 kHz call `python3 demod/gen_tables.py 0.05` first and compile the model again. The last line is for a real radio signal.
 
 ```sh
-python3 gse/speech.py make build/speech.opv                     # 64 stations, each says its number; 1=FILE.wav puts a recording in the place of station 1
+# 64 stations, each says its number; 1=FILE.wav puts a recording in the place of station 1
+python3 gse/speech.py make build/speech.opv
 python3 gse/through.py 32APSK-3_4 326e3 9 13.2 small=1 speech=build/speech.opv packets=/tmp/v.gse
-python3 gse/listen.py /tmp/v.gse loop=1                         # and open http://localhost:8064
+# and open http://localhost:8064
+python3 gse/listen.py /tmp/v.gse loop=1
 build/dvb_b210_rx IMAGE live FREQUENCY RATE GAIN SECONDS RX2 - | python3 gse/listen.py -
 ```
 
