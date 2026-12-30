@@ -61,17 +61,18 @@ These are 2 to 4 seconds each, so they show that it works, not how rarely it fai
 
 No voice frame came out wrong in either. In the first pass 10,071 of 12,736 voice frames arrived, all of them right; 53 of 255 baseband frames were lost. They were lost in six stretches of up to 0.9 seconds, while the receiver stayed locked. Its readings in between say 17.5 to 22 dB; the same setup had shown 23 to 24 dB that morning and lost nothing, and this mode needs a little over 16 dB. So the signal most likely faded below that for moments. An interfering signal is also possible, as no recording was made that could tell. A link in this mode needs more in reserve than this one had. The second pass, a quarter of an hour later, had 4 dB more power and a mode that needs about 3 dB less; the receiver's reading of the signal stayed at its upper end all the time.
 
-**The least symbol rate** for 64 voices and the directory, and the width at roll-off 0.05. "Label": the station's callsign in the packet header, 6 bytes; without it the callsign is still in the voice frame itself.
+**The least symbol rate** for 64 voices and the directory, and the width at roll-off 0.05. "Label": the station's callsign in the packet header, 6 bytes; without it the callsign is still in the voice frame itself. "Short": without label and without the headers that repeat.
 
-| Mode | With label | Without |
-|---|---|---|
-| 32APSK 9/10 | 425.3 ksym/s, 447 kHz | 407.7 ksym/s, 428 kHz |
-| 16APSK 3/4 | 640.0 ksym/s, 672 kHz | 613.4 ksym/s, 644 kHz |
-| QPSK 1/2 | 1921.7 ksym/s, 2018 kHz | 1841.9 ksym/s, 1934 kHz |
+| Mode | With label | Without | Short |
+|---|---|---|---|
+| 32APSK 9/10 | 425.3 ksym/s, 447 kHz | 407.7 ksym/s, 428 kHz | 266.7 ksym/s, 280 kHz |
+| 32APSK 3/4 | 511.6 ksym/s, 537 kHz | 490.3 ksym/s, 515 kHz | 320.8 ksym/s, 337 kHz |
+| 16APSK 3/4 | 640.0 ksym/s, 672 kHz | 613.4 ksym/s, 644 kHz | 401.3 ksym/s, 421 kHz |
+| QPSK 1/2 | 1921.7 ksym/s, 2018 kHz | 1841.9 ksym/s, 1934 kHz | not calculated |
 
 **Delay** from the arrival of a voice frame to the end of the baseband frame that brings its last byte, 3 % above that rate: 47 to 49 ms on average and 75 ms at most with 32APSK 9/10, 39 to 41 and 65 ms with 16APSK 3/4, 27 and 46 ms with QPSK 1/2. The receiver's decoding comes on top.
 
-**A lost baseband frame** takes at most 54 voice frames with it, but in normal operation not more than one from each station.
+**A lost baseband frame** takes at most 54 voice frames with it, but in normal operation not more than one from each station. Without the headers that repeat, a baseband frame holds more than 40 ms of sound: each frame of a simulated stream was taken out in turn, which cost most stations one voice frame and some two, 67 to 80 in all, and in the first half second, before the repeats of the whole frame were through, up to three from one station and 150 in all. None came out wrong.
 
 ## Not there yet
 
