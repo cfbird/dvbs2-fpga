@@ -1,6 +1,6 @@
 # Many voices in one carrier
 
-Up to 64 [Opulent Voice](https://github.com/OpenResearchInstitute/interlocutor) channels as packets (GSE, ETSI TS 102 606-1) in DVB-S2 baseband frames, and back. The sound is made up: every voice frame carries its channel, its number and contents that follow from both, so that a receiver can check each byte without the original.
+Up to 64 [Opulent Voice](https://github.com/OpenResearchInstitute/interlocutor) channels as packets (GSE, ETSI TS 102 606-1) in DVB-S2 baseband frames, and back, and a player that lets you listen to one of them. The sound is speech in Opus or, for tests, made-up bytes; either way the contents of a voice frame follow from its channel and its number, so that a receiver can check each byte.
 
 | File | What it does |
 |---|---|
@@ -9,17 +9,40 @@ Up to 64 [Opulent Voice](https://github.com/OpenResearchInstitute/interlocutor) 
 | `gse.hpp` | the way back in C++, used by `boards/b210/dvb_b210_rx` |
 | `compact.py`, `compact.hpp` | leaves out the headers that repeat in every voice frame, and puts them back |
 | `through.py` | all the way: modulator, made-up channel, the receiver's exact model, error correction, packets, voices |
-| `check.py` | the tests |
+| `speech.py` | speech for the channels: from sound files, from the microphone, or from a synthesizer |
+| `listen.py` | the player: a page that shows all stations; click one to hear it |
+| `check.py`, `check_sound.py` | the tests |
 
 The multiplexer fills a baseband frame at the moment its transmission begins: voice first and oldest first, then a directory of the stations once a second, then padding. A directory that waits too long gets a small share before the voice. If the carrier is too slow, the oldest voice frames are thrown away. Voice frames have the protocol type 0x88B5 and the directory 0x88B6. Those are the numbers that IEEE 802 leaves for experiments; nobody has assigned any for this. The directory's layout is made up as well.
 
 ```sh
 g++ -O1 -g -fsanitize=address,undefined -std=c++17 -o build/unpack_san gse/unpack.cpp
+python3 gse/check_sound.py build/speech.opv                     # the player
 python3 gse/check.py                                            # with tshark installed also against Wireshark's decoder
 python3 gse/through.py 32APSK-9_10 425e3 4 17.5 label=0         # mode, symbols per second, seconds, Es/N0; needs decoder/work/model
 python3 gse/through.py 32APSK-9_10 272e3 4 17.5 small=1         # without the headers that repeat
 python3 gse/through.py 32APSK-9_10 425e3 4 17.5 label=0 keep=/tmp/v; build/dvb_b210_rx IMAGE test /tmp/v.i16 /tmp/v.gse; python3 gse/through.py read /tmp/v.gse
 ```
+
+## Listening
+
+![The player's page: 64 stations with their sound levels, one of them chosen](player.png)
+
+```sh
+python3 gse/speech.py make build/speech.opv                     # 64 stations, each says its number; 1=FILE.wav puts a recording in the place of station 1
+python3 gse/through.py 32APSK-3_4 326e3 9 13.2 small=1 speech=build/speech.opv packets=/tmp/v.gse
+python3 gse/listen.py /tmp/v.gse loop=1                         # and open http://localhost:8064
+build/dvb_b210_rx IMAGE live FREQUENCY RATE GAIN SECONDS RX2 - | python3 gse/listen.py -
+```
+
+Opus runs with the settings of ORI's own program, Interlocutor: 16 kbit/s at a constant rate, 40 ms, 48 kHz, which makes 80 bytes for each frame. The synthesizer is the one in ffmpeg (flite).
+
+- The player decodes all 64 stations all the time, for the level display. That takes about a fifth of one core of a Ryzen 9 5900HS.
+- A station begins when three frames of it are there. With 32APSK 3/4 at 326 ksym/s a voice frame then spends 0.18 seconds between the sender's multiplexer and the player's output (calculated); recording, error correction and the sound card come on top. For a frame that is missing, Opus fills in something that fits what came before. If nothing more comes, the player waits for 0.2 seconds and then calls the station silent.
+- The loudspeaker's clock sets the pace. If the sender's clock is faster, a frame is left out from time to time; if it is slower, one is filled in: 9 or 10 an hour if the clocks differ by 100 millionths. If more frames wait than needed, after a stall for example, the player leaves some out.
+- The page answers only on the computer itself.
+
+`check_sound.py` tests it without a loudspeaker: the sound is the same, sample for sample, as when the frames are decoded directly; with 5 and 30 % of the baseband frames lost, every voice frame that arrives is played; wrong numbers, stalls, two senders with one name, garbage, and an hour with clocks that differ.
 
 ## Without the headers that repeat
 
@@ -50,7 +73,7 @@ Everything here is calculation, simulation, or stored samples in the chip, excep
 
 These are 2 to 4 seconds each, so they show that it works, not how rarely it fails.
 
-**In the chip of a USRP B210**, 32APSK 9/10 at roll-off 0.05, the samples stored and sent over USB: 6,336 of 6,336 voice frames and three directories at 17.5 dB, and 3,136 of 3,136 at 16.4 dB, byte for byte and in order. Without the headers that repeat, at 272 ksym/s and 16.4 dB, 6,336 of 6,336. The second pass over the air was made with an earlier format that had a checksum of one byte in place of two.
+**In the chip of a USRP B210**, 32APSK 9/10 at roll-off 0.05, the samples stored and sent over USB: 6,336 of 6,336 voice frames and three directories at 17.5 dB, and 3,136 of 3,136 at 16.4 dB, byte for byte and in order. Without the headers that repeat, at 272 ksym/s and 16.4 dB, 6,336 of 6,336. With speech, 9 seconds of 32APSK 3/4 at 326 ksym/s and 13.2 dB: 14,336 of 14,336, all played. The second pass over the air was made with an earlier format that had a checksum of one byte in place of two.
 
 **Over the air**, on 2026-12-30: a bladeRF x40 sends 8 seconds of the 64 voices to the B210 a few metres away at 925.1 MHz, roll-off 0.05.
 
@@ -77,5 +100,5 @@ No voice frame came out wrong in either. In the first pass 10,071 of 12,736 voic
 ## Not there yet
 
 - The unpacking runs on the computer, not in the FPGA.
-- The receiver writes the voice frames to a file; nothing plays them.
+- Speech has been through the chip, but not over the air yet. Nothing sends from a microphone live; recordings only.
 - The layout follows ORI's published plan (one packet for each voice frame, the callsign as label, a directory once a second), but nobody at ORI has checked it. `check.py` compares it with Wireshark's decoder.

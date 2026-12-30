@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: CERN-OHL-W-2.0
 """Up to 64 Opulent Voice channels in one DVB-S2 carrier: made-up voice frames, and the multiplexer that puts them into baseband frames.
-  voices.py OUT.bb MODE SYMBOL_RATE SECONDS [channels=64] [label=6|0] [small=0|1] [list=1|0] [seed=1] [rolloff=0.2]        MODE like 32APSK-9_10
-small: without the headers that repeat (compact.py).
-Each voice frame has its number and its channel inside, and contents that follow from both, so a receiver can check it without the original."""
+  voices.py OUT.bb MODE SYMBOL_RATE SECONDS [channels=64] [label=6|0] [small=0|1] [list=1|0] [seed=1] [rolloff=0.2] [speech=FILE.opv]        MODE like 32APSK-9_10
+small: without the headers that repeat (compact.py).  speech: sound from speech.py, over and over, in place of made-up bytes.
+The contents of each voice frame follow from its channel and its number, so a receiver can check it without the original (with speech it needs the same FILE)."""
 import os, struct, sys
 import numpy as np
 import compact
@@ -16,7 +16,8 @@ def name(b):
     while v: s += A[v % 40]; v //= 40
     return s
 def call(ch): return f"TEST-{ch + 1:02d}"                         # no real callsigns
-def sound(ch, n): return struct.pack(">BI", ch, n) + np.random.default_rng((ch, n)).bytes(75)       # stands for 80 bytes of Opus, 16 kbit/s
+SPEECH = None                                                     # or what speech.load() returns
+def sound(ch, n): return SPEECH[ch][n % len(SPEECH[ch])] if SPEECH else struct.pack(">BI", ch, n) + np.random.default_rng((ch, n)).bytes(75)       # stands for 80 bytes of Opus, 16 kbit/s
 def cobs(b):
     out = bytearray()
     for part in b.split(b"\0"):
@@ -35,7 +36,7 @@ def voice(ch, n):
     ip = ip[:10] + struct.pack(">H", checksum(ip)) + ip[12:]; f = s + b"\xBB\xAA\xDD\0\0\0" + cobs(ip + udp); assert len(f) == 134; return f
 def check(f):
     """(channel, number) of an undamaged voice frame, else None"""
-    try: d = uncobs(f[12:]); ch, n = struct.unpack(">BI", d[40:45]); return (ch, n) if len(f) == 134 and f == voice(ch, n) else None
+    try: d = uncobs(f[12:]); ch, n = d[15] - 1, struct.unpack(">I", d[32:36])[0] // 1920; return (ch, n) if len(f) == 134 and f == voice(ch, n) else None
     except Exception: return None
 def directory(t, channels):                                       # who is on: station, kind of traffic, locator, signal level, frequency offset; 14 bytes each
     return struct.pack(">BIB", 0xC0, int(t), len(channels)) + b"".join(station(call(c)) + struct.pack(">B4sbh", 1, b"AA00", 10, 0) for c in channels)
@@ -89,5 +90,6 @@ def run(mode, rate, seconds, channels=64, label=6, with_list=True, seed=1, conte
 if __name__ == "__main__":
     a = [x for x in sys.argv[1:] if "=" not in x]; o = dict(x.split("=") for x in sys.argv[1:] if "=" in x)
     if len(a) != 4: sys.exit(__doc__)
+    if "speech" in o: import speech; SPEECH = speech.load(o["speech"])
     F, d, m = run(a[1], float(a[2]), float(a[3]), int(o.get("channels", 64)), int(o.get("label", 6)), o.get("list", "1") == "1", int(o.get("seed", 1)), rolloff=float(o.get("rolloff", .2)), small=o.get("small") == "1"); open(a[0], "wb").write(b"".join(F))
     print(f"{len(F)} baseband frames of {len(F[0])} bytes, {len(d)} voice frames, {100 * m.used / (m.used + m.pad):.1f} % full; delay {1e3 * d.mean():.0f} ms on average, {1e3 * d.max():.0f} ms at most")

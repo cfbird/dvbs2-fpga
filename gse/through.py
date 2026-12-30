@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: CERN-OHL-W-2.0
 """64 voices all the way: baseband frames -> GNU Radio's DVB-S2 modulator -> made-up channel -> the receiver's exact model -> error correction -> packets -> voice frames.
-  through.py MODE SYMBOL_RATE SECONDS ES/N0 [channels=64] [label=6] [small=0] [cfo=0.005] [ppm=20] [pn=0.0015] [keep=FILE]      MODE like 32APSK-9_10; pilots on.  keep: FILE.i16 = the samples for the B210 (dvb_b210_rx IMAGE test), FILE.bb = the frames
-  through.py read FILE          checks the packets that dvb_b210_rx has written"""
+  through.py MODE SYMBOL_RATE SECONDS ES/N0 [channels=64] [label=6] [small=0] [cfo=0.005] [ppm=20] [pn=0.0015] [keep=FILE] [speech=FILE.opv] [packets=FILE]      MODE like 32APSK-9_10; pilots on.  keep: FILE.i16 = the samples for the B210 (dvb_b210_rx IMAGE test), FILE.bb = the frames.  speech: see voices.py.  packets: writes them as dvb_b210_rx does, for listen.py
+  through.py read FILE [speech=FILE.opv]          checks the packets that dvb_b210_rx has written"""
 import collections, os, struct, subprocess, sys, tempfile
 H = os.path.dirname(os.path.abspath(__file__)); R = os.environ.get("DVB", H + "/.."); sys.path[:0] = [H, R + "/demod/sim"]      # DVB: another copy of the repository, for example with the tables for another roll-off
 import numpy as np, voices as v, gse, compact
@@ -13,6 +13,7 @@ def plain(packets):
         if p == gse.OPV_LIST and d[:1] != b"\xc0": p, d = gse.OPV_VOICE, u.unpack(d)
         if d is not None: out.append((p, l, d))
     return out
+def records(packets): return b"".join(struct.pack(">HHB", len(d), p, len(l)) + l + d for p, l, d in packets)
 def report(packets, want=None):
     packets = plain(packets); n = collections.Counter(); per = collections.defaultdict(list)
     for p, l, d in packets:
@@ -31,6 +32,7 @@ def modulate(pls, F):
     s = np.array(k.data(), np.complex64)[::2]; assert len(s) >= len(F) * L; return s[:len(F) * L]
 if __name__ == "__main__":
     a = [x for x in sys.argv[1:] if "=" not in x]; o = dict(x.split("=") for x in sys.argv[1:] if "=" in x)
+    if "speech" in o: import speech; v.SPEECH = speech.load(o["speech"])
     if a[:1] == ["read"]:
         b = open(a[1], "rb").read(); i = 0; P = []
         while i + 5 <= len(b): n, p, l = struct.unpack(">HHB", b[i:i + 5]); P.append((p, b[i + 5:i + 5 + l], b[i + 5 + l:i + 5 + l + n])); i += 5 + l + n
@@ -45,4 +47,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/dev/shm") as t:
         x.tofile(t + "/i"); subprocess.run([R + "/decoder/work/model", t + "/i", t + "/o"], capture_output=True); q = [z for z in read(t + "/o") if z[0] == pls]
     out, good, it, _ = decode(pls, np.array([z[5] for z in q])); print(f"  {len(q)} frames out of the receiver, {good.sum()} decoded right, {it.mean():.1f} passes on average")
-    u = gse.Unpacker(); P = [(p, l, c) for f, g in zip(out, good) for p, l, c, _ in u.frame(np.packbits(f).tobytes() if g else None)]; g, w, h = report(P, want); sys.exit(w > 0 or g < want)
+    u = gse.Unpacker(); P = [(p, l, c) for f, g in zip(out, good) for p, l, c, _ in u.frame(np.packbits(f).tobytes() if g else None)]
+    if "packets" in o: open(o["packets"], "wb").write(records(P))
+    g, w, h = report(P, want); sys.exit(w > 0 or g < want)
