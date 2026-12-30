@@ -50,7 +50,7 @@ Everything here is calculation, simulation, or stored samples in the chip, excep
 
 These are 2 to 4 seconds each, so they show that it works, not how rarely it fails.
 
-**In the chip of a USRP B210**, 32APSK 9/10 at roll-off 0.05, the samples stored and sent over USB: 6,336 of 6,336 voice frames and three directories at 17.5 dB, and 3,136 of 3,136 at 16.4 dB, byte for byte and in order. Without the headers that repeat, at 268 ksym/s and 16.4 dB, 6,336 of 6,336. That run and the second pass over the air had a checksum of one byte; the present format with two has only been simulated.
+**In the chip of a USRP B210**, 32APSK 9/10 at roll-off 0.05, the samples stored and sent over USB: 6,336 of 6,336 voice frames and three directories at 17.5 dB, and 3,136 of 3,136 at 16.4 dB, byte for byte and in order. Without the headers that repeat, at 272 ksym/s and 16.4 dB, 6,336 of 6,336. The second pass over the air was made with an earlier format that had a checksum of one byte in place of two.
 
 **Over the air**, on 2026-12-30: a bladeRF x40 sends 8 seconds of the 64 voices to the B210 a few metres away at 925.1 MHz, roll-off 0.05.
 
