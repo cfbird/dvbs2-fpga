@@ -130,9 +130,9 @@ One clock at 56 MHz is 17.86 ns. The slowest path of the present image with the 
 - A restart at full speed on the chip, or in the middle of a frame; that is only covered by the simulation. The restarts on the chip came during noise, with short frames without pilots at 11 to 14 dB.
 - The netlist of anything but the front end. In the finished layout no other multiplier block of the receiver has the kind of wiring that went wrong there.
 - Range, fading and interference over the air.
-- Roll-offs other than 0.05, 0.20 and 0.35 on the chip. Roll-offs other than 0.20 and 0.35 over the air.
+- Roll-offs other than 0.05, 0.20 and 0.35 on the chip. Roll-offs other than 0.05, 0.20 and 0.35 over the air.
 - Lost USB data on a real B210: the reader was tested with words left out.
 - Live signals faster than 2 million symbols per second.
-- Weak live signals with the image whose own decoder takes 16APSK and 32APSK; the live test so far was one strong pass.
+- Weak live signals with the image whose own decoder takes 16APSK and 32APSK; the two live tests so far, at roll-off 0.20 and 0.05, were one strong pass each.
 - While searching, the receiver needs 5,361 clocks to look at a possible header. Of those that come meanwhile it notes the strongest and looks at it next. The model has to be told how long this takes (`deaf=`, in symbols); other small delays of the VHDL during the search are not in the model.
 - A second, stronger signal on the same frequency. The receiver searches in the background only when a header of its own signal is missing.

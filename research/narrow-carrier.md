@@ -20,6 +20,8 @@ Normal frames, pilots, 80 bits of baseband header in every frame. "Ideal Es/N0" 
 
 So 64 voices fit into half a megahertz, one twentieth of a 10 MHz transponder, if the signal is strong. The receiver in this repository does everything up to 32APSK 9/10; 64APSK is not built. It would save another 43 kHz at the most.
 
+32APSK 9/10 at roll-off 0.05 and 425 ksym/s, which is 1.85 Mbit/s, has been [received over the air](../README.md#16apsk-and-32apsk-in-the-fpgas-own-decoder) by the USRP B210 version, over a few metres with a strong signal. That was numbered test data, not voice.
+
 - 64APSK 4/5 is narrower than 32APSK 9/10 *and* needs slightly less signal.
 - 64APSK 4/5 and 5/6 use the LDPC codes that DVB-S2 already has for these rates. The other three 64APSK modes need new code tables. 11/15 and 32/45 are wider than 32APSK 9/10.
 - 64APSK exists only with normal frames. At 382 ksym/s one frame takes 29 ms.

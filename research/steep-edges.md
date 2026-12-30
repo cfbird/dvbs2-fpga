@@ -91,13 +91,15 @@ The front end in VHDL gives the same symbols as the model in all 12 test cases a
 
 On a USRP B210 the image for 0.05 decodes stored samples of this roll-off without an error: 5,673 packets in 21 files, among them 32APSK 9/10 at 17 dB, and the header readings are those of the model to the last digit.
 
+Over the air, a few metres indoors, one strong pass at 425,000 symbols per second gave 147 of 151 frames, from QPSK 1/2 to 32APSK 9/10. The four that are missing are the first of each burst, which serve to find the signal ([numbers](../README.md#16apsk-and-32apsk-in-the-fpgas-own-decoder)).
+
 ## A fault in the test, too
 
 The made-up test signals were supposed to start at a random moment within a symbol. The random number was in the wrong unit, so they only covered a quarter of a symbol, always the same one. All results on this page come from after that was corrected.
 
 ## Not known yet
 
-- The steep roll-offs have not been received over the air.
+- Over the air there was only that one strong pass at 0.05. How close to its limit the receiver works with real radios has not been measured, nor has 0.10 been tried.
 - The sender matters as much: a transmit filter cut short has the same interference, and the receiver cannot take it away. The tests here use a pulse of 200 symbols.
 - An amplifier near its limit widens the spectrum again. For 32APSK and roll-off 0.05 a simulation asks for about 6 to 7 dB below its saturated power.
 

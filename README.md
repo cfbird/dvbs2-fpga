@@ -32,7 +32,7 @@ An open DVB-S2 / DVB-S2X receiver in VHDL, from radio samples to checked baseban
 | `dvb_fifo`, `fec_dec` | buffer, LDPC, BCH, descrambling, header check |
 
 - **Modes:** the DVB-S2 and S2X modes below, normal and short frames, with and without pilots. All DVB-S2 modes of 16APSK and 32APSK with pilots; the decoder in the FPGA takes them when built [with `APSK = true`](#16apsk-and-32apsk-in-the-fpgas-own-decoder), otherwise [the one on the computer](#error-correction-on-the-computer-16apsk-and-32apsk) does.
-- **Roll-off:** 0.20 as it stands. For any other from 0.05 to 0.35 call `python3 demod/gen_tables.py 0.05` before building (once `./get-ori.sh` has run, because it reads the LDPC tables from `ext/`); it calculates the receive filter, 25 coefficients long, or 50 below a roll-off of 0.15. Checked in the exact model: 0.05, 0.10, 0.20 and 0.35 near the limit of ten modes, all within 0.03 dB of each other, and random starts. B210 images were built with 0.05, 0.20 and 0.35, and all three decode stored samples on the chip. The one with 0.35 is from the receiver of 2026-12-27; it was also tried over the air, with 3,746 packets, each exactly as sent. How it works, what it costs, and what went wrong first: [research/steep-edges.md](research/steep-edges.md).
+- **Roll-off:** 0.20 as it stands. For any other from 0.05 to 0.35 call `python3 demod/gen_tables.py 0.05` before building (once `./get-ori.sh` has run, because it reads the LDPC tables from `ext/`); it calculates the receive filter, 25 coefficients long, or 50 below a roll-off of 0.15. Checked in the exact model: 0.05, 0.10, 0.20 and 0.35 near the limit of ten modes, all within 0.03 dB of each other, and random starts. B210 images were built with 0.05, 0.20 and 0.35, and all three decode stored samples on the chip. The one with 0.35 is from the receiver of 2026-12-27; it was also tried over the air, with 3,746 packets, each exactly as sent. The one with 0.05 was tried over the air [on 2026-12-30](#16apsk-and-32apsk-in-the-fpgas-own-decoder). How it works, what it costs, and what went wrong first: [research/steep-edges.md](research/steep-edges.md).
 - **Range:** carrier within ±2.5 % of the symbol rate, clock within ±60 ppm.
 - **Speed:** 16 clocks per symbol with pilots (24 with the 50 coefficients for steep edges), 41 without; frames without pilots that come too fast are dropped or cut off, and never reported as whole (in the simulation six modes still worked at 32 clocks and none at 28). On the B210 with its 56 MHz that is 3.5 million symbols per second with pilots (2.33 million with steep edges) and 1.27 million without; the clock can only be divided by certain numbers, and 44 is the next one above 41. Checked in simulation: the soft bits at 16 and 20 clocks with pilots and from 41 clocks on without are those of the model. The decoder in the FPGA gets less time the faster the symbols come. It holds one frame, so on long frames its time is what the buffer in front of it gives: at least 10 passes in every mode at 42 clocks per symbol, and for normal 8PSK 23/36 13 at 42 clocks, 20 at 64 and 24 at 80. It then stops early instead of losing the next frame; for 8PSK 23/36, 12 passes instead of 25 cost 0.25 dB, 15 cost 0.15 dB.
 - **Loss:** 0.02 to 0.16 dB against a receiver that knows phase, frequency and timing (soft bits compared).
@@ -137,6 +137,17 @@ On the chip, with stored samples: 21 files, among them all four modulations in t
 | 32APSK 3/4 | 7.2 Mbit/s | 151 | 150 | the first |
 
 All 12,846 packets were exactly as sent, with none missing in between. The signal was strong, so the decoder needed only 3.4 passes on average.
+
+**Live with roll-off 0.05**, on 2026-12-30: same radios, frequency and transmitter gain, indoors again, 425,000 symbols per second. That makes the signal 446 kHz wide (symbol rate times 1.05).
+
+| Mode, normal frames, pilots | Data rate | Frames sent | Right | Lost |
+|---|---|---|---|---|
+| QPSK 1/2 | 0.41 Mbit/s | 21 | 20 | the first |
+| 8PSK 3/4 | 0.93 Mbit/s | 30 | 29 | the first |
+| 16APSK 3/4 | 1.23 Mbit/s | 40 | 39 | the first |
+| 32APSK 9/10 | 1.85 Mbit/s | 60 | 59 | the first |
+
+All 4,887 packets were exactly as sent, with none missing in between and no samples lost. This too was a strong signal, one pass of 7 seconds. What so narrow a carrier could be good for: [research/narrow-carrier.md](research/narrow-carrier.md).
 
 For weaker signals and higher speed there is only the simulation so far:
 
