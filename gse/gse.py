@@ -38,7 +38,7 @@ def bbframe(data, kbch, rolloff=2):
     assert len(data) <= kbch // 8 - 10; h = struct.pack(">BBHHBH", 0x70 | rolloff, 0, 0, 8 * len(data), 0, 0); return h + bytes([crc8(h)]) + data + bytes(kbch // 8 - 10 - len(data))
 class Unpacker:
     """Takes baseband frames (bytes, or None for a lost one), gives the PDUs.  Never trusts a length."""
-    def __init__(s): s.open = {}; s.n = 0; s.bad_header = s.bad_packet = s.crc_errors = s.dropped = s.padding = 0
+    def __init__(s): s.open = {}; s.n = s.packets = 0; s.bad_header = s.bad_packet = s.crc_errors = s.dropped = s.padding = 0
     def frame(s, f):
         s.n += 1; out = []
         for k in [k for k, v in s.open.items() if s.n - v["n"] > 255]: del s.open[k]; s.dropped += 1
@@ -72,4 +72,4 @@ class Unpacker:
                 del s.open[fid]; b = bytes(v["b"])
                 if len(b) != v["total"] + 6 or crc32(b): s.crc_errors += 1; continue       # with its own CRC behind it, the CRC of the whole is 0
                 out.append((v["protocol"], v["label"], b[v["skip"]:-4], v["k"]))
-        return out
+        s.packets += len(out); return out

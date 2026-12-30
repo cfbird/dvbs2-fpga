@@ -4,19 +4,22 @@
 Build first: g++ -O1 -g -fsanitize=address,undefined -std=c++17 -o build/unpack_san gse/unpack.cpp"""
 import os, shutil, struct, subprocess, sys, tempfile
 import numpy as np
-import gse, voices as v
+import compact, gse, voices as v
 H = os.path.dirname(os.path.abspath(__file__)); U = H + "/../build/unpack_san"; bad = 0
 def report(name, ok, more=""): global bad; bad += not ok; print("ok   " if ok else "WRONG", name, more, flush=True)
-def cpp(frames, K):
+def cpp(frames, K, whole=False):
     with tempfile.NamedTemporaryFile(suffix=".bb") as t:
-        t.write(b"".join(f if f is not None else bytes(K) for f in frames)); t.flush(); lost = ",".join(str(i) for i, f in enumerate(frames) if f is None); r = subprocess.run([U, t.name, str(K)] + ([lost] if lost else []), capture_output=True, text=True)
+        t.write(b"".join(f if f is not None else bytes(K) for f in frames)); t.flush(); lost = ",".join(str(i) for i, f in enumerate(frames) if f is None); r = subprocess.run([U, t.name, str(K)] + ([lost or "-"] if lost or whole else []) + ["whole"] * whole, capture_output=True, text=True)
     if r.returncode: print(r.stderr[:2000]); return None, None
     return [l for l in r.stdout.splitlines()], dict(zip(r.stderr.split()[::2], map(int, r.stderr.split()[1::2])))
-def py(frames):
-    u = gse.Unpacker(); out = []
-    for k, f in enumerate(frames): out += [f"{k} {p:04x} {l.hex()} {n} {d.hex()}" for p, l, d, n in u.frame(f)]
-    return out, dict(frames=u.n, packets=len(out), bad_header=u.bad_header, bad_packet=u.bad_packet, crc_errors=u.crc_errors, dropped=u.dropped, padding=u.padding)
-def same(frames): a, b = py(frames), cpp(frames, len(next(f for f in frames if f is not None))); return a == b, a
+def py(frames, whole=False):
+    u = gse.Unpacker(); z = compact.Unpacker(); out = []
+    for k, f in enumerate(frames):
+        for p, l, d, n in u.frame(f):
+            if whole and p == gse.OPV_LIST and d and d[0] != 0xC0: p, d = gse.OPV_VOICE, z.unpack(d)
+            if d is not None: out.append(f"{k} {p:04x} {l.hex()} {n} {d.hex()}")
+    return out, dict(waiting=z.waiting, wrong=z.wrong, frames=u.n, packets=u.packets, bad_header=u.bad_header, bad_packet=u.bad_packet, crc_errors=u.crc_errors, dropped=u.dropped, padding=u.padding)
+def same(frames, whole=False): a, b = py(frames, whole), cpp(frames, len(next(f for f in frames if f is not None)), whole); return a == b, a
 def voices_in(out):
     r = []
     for l in out:
@@ -77,4 +80,21 @@ while q:
         if end: done.append(q.pop(i).fid)
     X.append(gse.bbframe(d, 16008))
 ok, (out, n) = same(X); report(f"256 PDUs open at once, mixed over {len(X)} frames", len(X) <= 256 and ok and [tuple(l.split(" ")[1:3]) + (l.split(" ")[4],) for l in out] == [(f"{pd[i][0]:04x}", pd[i][1].hex(), pd[i][2].hex()) for i in done], f"{len(out)} arrive")
+# without the headers that repeat
+F, _, m = v.run("32APSK-9_10", 268e3, 12, small=True, rolloff=.05); ok, (out, n) = same(F, True); got = voices_in(out)
+report(f"short voice frames at 268 ksym/s: {len(F)} frames, {100 * m.used / (m.used + m.pad):.1f} % full, both unpackers equal", ok and None not in got and len(got) == len(set(got)) == 64 * 299 and not n["waiting"] and not n["wrong"], f"{len(got)} voice frames, all right")
+lost = set(g.choice(len(F), len(F) // 10, replace=False)); ok, (out, n) = same([None if i in lost else f for i, f in enumerate(F)], True); got = voices_in(out); there = len(py([None if i in lost else f for i, f in enumerate(F)])[0])
+report(f"  with {len(lost)} frames lost, the first {'too' if 0 in lost else 'not'}", ok and None not in got and not n["wrong"], f"{len(got)} right, {n['waiting']} without known headers, of {there} packets with directories")
+F2 = F[len(F) // 3:]; ok, (out, n) = same(F2, True); first = {}; [first.setdefault(v.check(bytes.fromhex(l.split(" ")[4]))[0], int(l.split(" ")[0])) for l in out if l.split(" ")[1] == "88b5"]
+report("  a receiver that tunes in later", ok and len(first) == 64 and None not in voices_in(out), f"has the last of the 64 stations after {max(first.values()) * 13338 / 268e3:.2f} s")
+a, b = compact.Packer(), compact.Unpacker(); wrong = whole_ = 0; r = v.voice(5, 0)                       # changes of all kinds: each frame must come out as it went in, or not at all
+for i in range(40000):
+    k = g.random(); f = v.voice(int(g.integers(0, 3)), i & 0xFFFF) if k < .02 else v.voice(5, i & 0xFFFF)
+    if .02 < k < .05: f = bytes(f[:12]) + g.bytes(122)
+    if .05 < k < .08: d = bytearray(f); d[int(g.integers(0, 134))] ^= 1 << int(g.integers(0, 8)); f = bytes(d)
+    if .08 < k < .1: f = f[:12] + v.cobs(b"some text \0 and more".ljust(int(g.integers(20, 118)), b"\0")).ljust(122, b"\0")[:122]
+    q = a.pack(5, f); whole_ += len(q) == 136
+    if (i // 50) % 4 == 3 and g.random() < .7: continue            # lost
+    z = b.unpack(q); wrong += z is not None and z != f
+report("  40000 frames with changes, text, garbage, bit errors and losses: none changed on the way", not wrong, f"{whole_} sent whole, {b.waiting} without known headers, {b.wrong} refused")
 print("all right" if not bad else f"{bad} WRONG"); sys.exit(bad > 0)

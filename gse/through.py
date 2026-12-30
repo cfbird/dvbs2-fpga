@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: CERN-OHL-W-2.0
 """64 voices all the way: baseband frames -> GNU Radio's DVB-S2 modulator -> made-up channel -> the receiver's exact model -> error correction -> packets -> voice frames.
-  through.py MODE SYMBOL_RATE SECONDS ES/N0 [channels=64] [label=6] [cfo=0.005] [ppm=20] [pn=0.0015] [keep=FILE]      MODE like 32APSK-9_10; pilots on.  keep: FILE.i16 = the samples for the B210 (dvb_b210_rx IMAGE test), FILE.bb = the frames
+  through.py MODE SYMBOL_RATE SECONDS ES/N0 [channels=64] [label=6] [small=0] [cfo=0.005] [ppm=20] [pn=0.0015] [keep=FILE]      MODE like 32APSK-9_10; pilots on.  keep: FILE.i16 = the samples for the B210 (dvb_b210_rx IMAGE test), FILE.bb = the frames
   through.py read FILE          checks the packets that dvb_b210_rx has written"""
 import collections, os, struct, subprocess, sys, tempfile
 H = os.path.dirname(os.path.abspath(__file__)); R = os.environ.get("DVB", H + "/.."); sys.path[:0] = [H, R + "/demod/sim"]      # DVB: another copy of the repository, for example with the tables for another roll-off
-import numpy as np, voices as v, gse
+import numpy as np, voices as v, gse, compact
+def plain(packets):
+    """Voice frames whole again (compact.py)"""
+    u = compact.Unpacker(); out = []
+    for p, l, d in packets:
+        if p == gse.OPV_LIST and d[:1] != b"\xc0": p, d = gse.OPV_VOICE, u.unpack(d)
+        if d is not None: out.append((p, l, d))
+    return out
 def report(packets, want=None):
-    n = collections.Counter(); per = collections.defaultdict(list)
+    packets = plain(packets); n = collections.Counter(); per = collections.defaultdict(list)
     for p, l, d in packets:
         if p == gse.OPV_LIST: n["directories"] += 1; continue
         k = v.check(d) if p == gse.OPV_VOICE else None
@@ -31,7 +38,7 @@ if __name__ == "__main__":
     if len(a) != 4: sys.exit(__doc__)
     from signals import M, T, channel, read, decode, ROLL
     con, r = a[0].split("-"); pls = next(k for k, m in M.items() if m == ("normal", r, {"QPSK": 2, "8PSK": 3, "16APSK": 4, "32APSK": 5}[con], 1)); rate = float(a[1])
-    F, d, m = v.run(a[0], rate, float(a[2]), int(o.get("channels", 64)), int(o.get("label", 6)), rolloff=ROLL); want = sum(1 for _ in d)
+    F, d, m = v.run(a[0], rate, float(a[2]), int(o.get("channels", 64)), int(o.get("label", 6)), rolloff=ROLL, small=o.get("small") == "1"); want = sum(1 for _ in d)
     print(f"{len(F)} frames, {want} voice frames, {100 * m.used / (m.used + m.pad):.1f} % full, {len(F) * T[pls][3] / rate:.1f} s, {rate * (1 + ROLL) / 1e3:.0f} kHz wide at roll-off {ROLL}", flush=True)
     s = modulate(pls, F[:1] + F); x = channel(s, float(a[3]), cfo=float(o.get("cfo", .005)), ppm=float(o.get("ppm", 20)), pn=float(o.get("pn", .0015)))      # one frame in front, by which the receiver finds the signal
     if "keep" in o: x.tofile(o["keep"] + ".i16"); open(o["keep"] + ".bb", "wb").write(b"".join(F))
