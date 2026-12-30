@@ -4,6 +4,23 @@ A receiver can look fine and still be wrong: the error correction hides small fa
 
 Some words first. A *soft bit* is a received bit with a measure of how sure it is. The *PLS code* in a frame's header names the modulation, the code rate, the frame size and whether there are pilots. *Es/N0* is the energy of one symbol against the noise, in dB. *GHDL* and *CXXRTL* are the two simulators that run the VHDL. *Packets* are the 188-byte packets of the transport stream, not the DVB-S2 frames they travel in.
 
+## In short
+
+**The receiver**
+
+- Every block, and the chain up to the soft bits, against the C++ model, bit for bit. The front end: 12 cases; frame search to soft bits: 25 cases with and without pilots, a new mode every frame, missing headers, the signal gone for a while, noise in place of the data.
+- The whole receiver on signals made with GNU Radio, down to the data. Frames come out exactly as sent at QPSK 1/2 1 dB, QPSK 1/4 -2 dB and 8PSK 23/36 6.5 dB, also with six modes in turn. No wrong frame has been called right.
+- Three recordings off the air (QPSK 13/45, QPSK 11/20, 8PSK 23/36, all with pilots): the VHDL gets the same packets as the model.
+- Overruns: with the output blocked for up to 700,000 clocks, the frames in between are lost, never mixed up, and the receiver goes on.
+- Restarts in noise and in the middle of a signal: 72 of 72 give the same soft bits as after power-up, and on the B210 the same frames as after loading the image. Images built before 2026-12-27 evening did not do that.
+
+**The LDPC decoder**
+
+- VHDL against the model, all output bits, iteration count and flag: 102 short frames (all 17 codes, with pauses on both sides), and long frames of 8 codes. Most of these frames are too noisy to decode, on purpose: the thousands of wrong bits must be the same ones.
+- Resets while loading, decoding and unloading; 9, 36 and 40 checks at a time.
+- The model's code words equal GNU Radio's for all 34 codes.
+- Faults put in on purpose are found.
+
 ## The idea
 
 1. **An exact model in C++ and Python.** It does the same whole-number arithmetic as the VHDL. It is fast enough for thousands of frames, so losses, limits and random starts are measured with the model.
@@ -14,7 +31,7 @@ Some words first. A *soft bit* is a received bit with a measure of how sure it i
 
 ## What is run
 
-Everything is started from the top folder. The comparing tests end with an exit code other than 0 if anything differs. `try_model.py` and `start_model.py` only print what they measure. `check_rx.py` and `check_b210.py` fail on wrong output, but not on missing frames: read their counts. For the VHDL tests of the demodulator set `YOSYS`, as in the [README](../README.md#try-it).
+Everything is started from the top folder. The comparing tests end with an exit code other than 0 if anything differs. `try_model.py` and `start_model.py` only print what they measure. `check_rx.py` and `check_b210.py` fail on wrong output, but not on missing frames: read their counts. For the VHDL tests of the demodulator set `YOSYS`, as [below](#all-commands).
 
 | Test | What it does | Why |
 |---|---|---|
@@ -87,7 +104,7 @@ build/dvb_b210_rx build/usrp_b210_dvbs2_soft.bin test /tmp/b.i16 /tmp/b.ts
 ```sh
 python3 boards/b210/make_test.py make /tmp/n.i16 6 14 12         # QPSK 1/4, 14 dB, 12 frames
 build/dvb_b210_rx build/usrp_b210_dvbs2.bin test /tmp/n.i16 /tmp/n.ts 2> /tmp/n.txt
-python3 boards/b210/make_test.py numbers /tmp/n.i16 /tmp/n.txt   # needs the model, see the README
+python3 boards/b210/make_test.py numbers /tmp/n.i16 /tmp/n.txt   # needs the model, see below
 ```
 
 The present image gives the model's numbers in 11 of 11 headers of this file, and in 12 of 12 headers of a second one (QPSK 1/4, 14 dB). The image before the correction gave them in 0 of 12. The first correction of the frequency is applied at a fixed symbol of the first frame, in the chip as in the model, so the two agree however fast the samples come. (`numbers` also tries small delays, for older images.)
@@ -96,9 +113,52 @@ The present image gives the model's numbers in 11 of 11 headers of this file, an
 
 ## Over the air
 
-Bursts from a bladeRF x40 to the B210 over a few metres, with known data, so that every packet can be compared. The results are in the [README](../README.md#usrp-b210). This is the only test at full speed with a real oscillator, a real filter and real noise, and it found what no simulation had: an analog filter set too narrow by the host program.
+Bursts from a bladeRF x40 to the B210 over a few metres, with known data, so that every packet can be compared. The results are in the [page about the B210](../boards/b210/README.md). This is the only test at full speed with a real oscillator, a real filter and real noise, and it found what no simulation had: an analog filter set too narrow by the host program.
 
 A few metres indoors at 14 to 20 dB say nothing about range or about fading. The limits in noise come from the model.
+
+## All commands
+
+From the top folder. Needs git, GHDL (4 or later) and Python 3 with NumPy and SciPy; GNU Radio with gr-dtv for `check_encoder.py`, the encoder tests and the demodulator tests; Yosys and clang for the fast simulations of the demodulator; UHD with its headers (`libuhd-dev`) for the B210 program.
+
+```sh
+./get-ori.sh                                             # ORI's encoder in four versions, into ext/
+
+decoder/sim/build.sh short                               # or normal, or all
+python3 decoder/sim/check.py short 1_2,8_9 0.0,2.0 1     # codes, dB from the threshold, frames each
+python3 decoder/model.py short 1_2 0.6 300               # frames lost at an Es/N0
+python3 decoder/sim/check_encoder.py
+python3 decoder/sim/check_bch.py short 1_2 0,1,12,13     # BCH decoder with so many wrong bits
+python3 decoder/sim/check_fec.py short "short 1_2" 2.0  # all of the decoder
+
+mkdir -p decoder/work build
+g++ -O2 -std=c++17 -march=native -o decoder/work/model demod/model.cpp       # the demodulator's exact model
+python3 demod/sim/try_model.py 19,142 8 frames=20        # PLS codes, Es/N0: down to the decoded frames
+python3 demod/sim/start_model.py 18 1 starts=100         # many random starts
+export YOSYS=yosys                                       # for the VHDL below: GHDL + Yosys (CXXRTL), about 50 times faster than GHDL alone
+python3 demod/sim/check_symbols.py quick                 # VHDL against the model; also check_front, check_sync, check_header, check_overrun
+python3 demod/sim/check_apsk.py                          # 16APSK and 32APSK, all ring ratios; also bursts
+python3 demod/sim/check_pace.py                          # the same at the speed of the radio, with symbols that are exactly 0
+python3 demod/sim/check_restart.py                       # after a restart in noise or in a signal: as after power-up?
+python3 demod/sim/check_burst.py                         # bursts with pauses between them; how many frames does each lose at its start?  Also demod/sim/tb_queue/run.sh
+python3 demod/sim/check_framing.py                       # pauses, fades and missing headers at random: does every frame that begins also end?
+python3 demod/sim/check_ranges.py                        # in GHDL itself, which stops when a number leaves its range; slow
+CXX=clang++ OPT=-O2 demod/sim/fast.sh dvb_rx demod/sim/run_rx.cpp decoder/work/run_rx "" $(demod/sim/files.sh all)      # the whole receiver, 6 minutes to compile
+python3 demod/sim/check_rx.py 18 1 frames=8
+
+g++ -O2 -march=native -std=c++17 -o build/dvb_b210_rx boards/b210/dvb_b210_rx.cpp -luhd    # the B210 program; without arguments it says how to call it
+CXX=clang++ OPT=-O2 demod/sim/fast.sh dvb_rx_b210 boards/b210/sim_b210.cpp decoder/work/sim_b210_soft "" $(demod/sim/files.sh soft) boards/b210/dvb_soft_b210.vhd
+python3 boards/b210/check_soft_b210.py 19,59,79,99 15 16 21              # the B210 version with soft bits: PLS codes, Es/N0, frames, clocks per sample, and "gaps" for a signal with pauses; also decoder/sim/check_soft.py
+python3 boards/b210/check_netlist.py                     # needs ISE: is the front end built as it is written?
+
+encoder/build.sh                                         # S2X version
+WRAP=1 python3 encoder/enc_switch.py 1 6 1 short         # seed, frames, pauses
+
+DVB_FPGA=ext/dvb_fpga-fix encoder/build.sh $PWD/encoder/work/fix          # dvb_fpga-pr25: before the correction
+python3 encoder/dummygen_test.py encoder/work/fix -1 89  # dummy frames, output paused for one clock
+```
+
+The GHDL simulations are slow, about a minute per 100,000 clocks; the fast ones do about 90,000 clocks a second.
 
 ## Timing
 

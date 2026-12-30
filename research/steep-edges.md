@@ -91,7 +91,7 @@ The front end in VHDL gives the same symbols as the model in all 12 test cases a
 
 On a USRP B210 the image for 0.05 decodes stored samples of this roll-off without an error: 5,673 packets in 21 files, among them 32APSK 9/10 at 17 dB, and the header readings are those of the model to the last digit.
 
-Over the air, a few metres indoors, one strong pass at 425,000 symbols per second gave 147 of 151 frames, from QPSK 1/2 to 32APSK 9/10. The four that are missing are the first of each burst, which serve to find the signal ([numbers](../README.md#16apsk-and-32apsk-in-the-fpgas-own-decoder)).
+Over the air, a few metres indoors, one strong pass at 425,000 symbols per second gave 147 of 151 frames, from QPSK 1/2 to 32APSK 9/10. The four that are missing are the first of each burst, which serve to find the signal ([numbers](../boards/b210/README.md#16apsk-and-32apsk-in-the-fpgas-own-decoder)).
 
 ## A fault in the test, too
 

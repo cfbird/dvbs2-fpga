@@ -174,7 +174,7 @@ struct Tracker {
     void level(C z, i64 p, bool hdr) {                                              // amplitude and noise from a known block: z = sum of its symbols (header: times 1.16443), p = sum |r|^2
         i64 m2 = z.re * z.re + z.im * z.im, rs = p - (hdr ? (std::min<i64>(m2 >> 9, 131071) * 34371) >> 13 : (std::min<i64>(m2 >> 6, 131071) * 116508) >> 16); if (rs < 1) rs = 1;     // 2^22 / (90 * 1.16443^2), 2^22 / 36
         i64 a = llabs(z.re), b = llabs(z.im), x = std::max(a, b), y = std::min(a, b), m = std::max(x, ((7 * x) >> 3) + (y >> 1)); SM += hdr ? (m * 879) >> 10 : m; RS += rs; nk += (hdr ? 90 : 36) << 4; }
-    void setk() { i64 num = SM * 14625; kq = RS ? std::min<i64>(65535, num / RS) : 65535; haveK = true; }      // steps * 2^14 for the turned symbol, see README
+    void setk() { i64 num = SM * 14625; kq = RS ? std::min<i64>(65535, num / RS) : 65535; haveK = true; }      // steps * 2^14 for the turned symbol, see docs/receiver.md
     void setpay() {                                                                 // APSK payload amplitude Ay (11u) and scale kq_pay (16u), computed once per frame
         if (md.bps < 4 || md.ring < 0 || !haveP) return;
         i64 rsc = std::min<i64>(RS, (1ll << 28) - 1);                               // 28-bit unsigned -> (rsc << 8) fits in 36-bit divider

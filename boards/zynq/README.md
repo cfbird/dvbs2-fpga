@@ -78,7 +78,7 @@ Five faults were put into copies of the block on purpose, among them a missing T
 
 The whole receiver:
 
-From the top folder, after `get-ori.sh` and compiling the model (see the main README):
+From the top folder, after `get-ori.sh` and compiling the model (see [Try it](../../README.md#try-it)):
 
 ```sh
 CXX=clang++ OPT=-O2 demod/sim/fast.sh dvb_axis boards/zynq/sim_axis.cpp decoder/work/sim_axis "-gFIFO_AB=15" \
