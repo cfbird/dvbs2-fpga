@@ -57,7 +57,7 @@ ROHC (RFC 5795) does the same for the IP, UDP and RTP headers and has a place in
 
 ## Results
 
-Everything here is calculation, simulation, or stored samples in the chip, except for two passes over the air.
+Everything here is calculation, simulation, or stored samples in the chip, except for three passes over the air.
 
 **All the way**, 64 voices, normal frames with pilots, roll-off 0.05, clock and carrier wrong by 20 ppm and 0.5 % of the symbol rate:
 
@@ -73,7 +73,7 @@ Everything here is calculation, simulation, or stored samples in the chip, excep
 
 These are 2 to 4 seconds each, so they show that it works, not how rarely it fails.
 
-**In the chip of a USRP B210**, 32APSK 9/10 at roll-off 0.05, the samples stored and sent over USB: 6,336 of 6,336 voice frames and three directories at 17.5 dB, and 3,136 of 3,136 at 16.4 dB, byte for byte and in order. Without the headers that repeat, at 272 ksym/s and 16.4 dB, 6,336 of 6,336. With speech, 9 seconds of 32APSK 3/4 at 326 ksym/s and 13.2 dB: 14,336 of 14,336, all played. The second pass over the air was made with an earlier format that had a checksum of one byte in place of two.
+**In the chip of a USRP B210**, 32APSK 9/10 at roll-off 0.05, the samples stored and sent over USB: 6,336 of 6,336 voice frames and three directories at 17.5 dB, and 3,136 of 3,136 at 16.4 dB, byte for byte and in order. Without the headers that repeat, at 272 ksym/s and 16.4 dB, 6,336 of 6,336. With speech, 9 seconds of 32APSK 3/4 at 326 ksym/s and 13.2 dB: 14,336 of 14,336, all played. The second pass over the air was made with an earlier format that had a checksum of one byte in place of two, the third with the present one.
 
 **Over the air**, on 2026-12-30: a bladeRF x40 sends 8 seconds of the 64 voices to the B210 a few metres away at 925.1 MHz, roll-off 0.05.
 
@@ -81,8 +81,9 @@ These are 2 to 4 seconds each, so they show that it works, not how rarely it fai
 |---|---|---|---|---|---|
 | 32APSK 9/10 | whole | 425 ksym/s | 446 kHz | 202 of 255 | 10,071 of 12,736 |
 | 32APSK 3/4 | left out | 326 ksym/s | 342 kHz | 196 of 196 | 12,736 of 12,736 |
+| 32APSK 3/4, with speech | left out | 326 ksym/s | 342 kHz | 196 of 196 | 12,736 of 12,736 |
 
-No voice frame came out wrong in either. In the first pass 10,071 of 12,736 voice frames arrived, all of them right; 53 of 255 baseband frames were lost. They were lost in six stretches of up to 0.9 seconds, while the receiver stayed locked. Its readings in between say 17.5 to 22 dB; the same setup had shown 23 to 24 dB that morning and lost nothing, and this mode needs a little over 16 dB. So the signal most likely faded below that for moments. An interfering signal is also possible, as no recording was made that could tell. A link in this mode needs more in reserve than this one had. The second pass, a quarter of an hour later, had 4 dB more power and a mode that needs about 3 dB less; the receiver's reading of the signal stayed at its upper end all the time.
+No voice frame came out wrong in any of them. In the first pass 10,071 of 12,736 voice frames arrived, all of them right; 53 of 255 baseband frames were lost. They were lost in six stretches of up to 0.9 seconds, while the receiver stayed locked. Its readings in between say 17.5 to 22 dB; the same setup had shown 23 to 24 dB that morning and lost nothing, and this mode needs a little over 16 dB. So the signal most likely faded below that for moments. An interfering signal is also possible, as no recording was made that could tell. A link in this mode needs more in reserve than this one had. The second pass, a quarter of an hour later, had 4 dB more power and a mode that needs about 3 dB less; the receiver's reading of the signal stayed at its upper end all the time. In the third pass, that afternoon, one of the 64 stations was a person recorded beforehand, the others the synthesizer, and `listen.py` played that station while it came in, without a frame missing.
 
 **The least symbol rate** for 64 voices and the directory, and the width at roll-off 0.05. "Label": the station's callsign in the packet header, 6 bytes; without it the callsign is still in the voice frame itself. "Short": without label and without the headers that repeat.
 
@@ -100,5 +101,6 @@ No voice frame came out wrong in either. In the first pass 10,071 of 12,736 voic
 ## Not there yet
 
 - The unpacking runs on the computer, not in the FPGA.
-- Speech has been through the chip, but not over the air yet. Nothing sends from a microphone live; recordings only.
+- Nothing sends from a microphone live; recordings only.
+- All the passes over the air went a few metres.
 - The layout follows ORI's published plan (one packet for each voice frame, the callsign as label, a directory once a second), but nobody at ORI has checked it. `check.py` compares it with Wireshark's decoder.
