@@ -22,6 +22,8 @@ So 64 voices fit into half a megahertz, one twentieth of a 10 MHz transponder, i
 
 32APSK 9/10 at roll-off 0.05 and 425 ksym/s, which is 1.85 Mbit/s, has been [received over the air](../README.md#16apsk-and-32apsk-in-the-fpgas-own-decoder) by the USRP B210 version, over a few metres with a strong signal. That was numbered test data, not voice.
 
+The symbol rates in the table count packets that never have to be split and nothing besides the voices. With splitting and a directory of the stations once a second, 32APSK 9/10 needs 425.3 ksym/s. [`gse/`](../gse/) has the packing and unpacking, the exact numbers, and how leaving out repeated headers would bring the carrier to about 291 kHz.
+
 - 64APSK 4/5 is narrower than 32APSK 9/10 *and* needs slightly less signal.
 - 64APSK 4/5 and 5/6 use the LDPC codes that DVB-S2 already has for these rates. The other three 64APSK modes need new code tables. 11/15 and 32/45 are wider than 32APSK 9/10.
 - 64APSK exists only with normal frames. At 382 ksym/s one frame takes 29 ms.

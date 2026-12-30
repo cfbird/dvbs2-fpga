@@ -2,8 +2,10 @@
 // The DVB-S2 receiver in the B210's FPGA.  This program never transmits.
 //   dvb_b210_rx IMAGE test SAMPLES.i16 [TS [RESTART]]                        samples through the user registers, 2 per symbol: no radio signal involved.  RESTART: restart the receiver after every so many samples
 //   dvb_b210_rx IMAGE live FREQ SYMBOL_RATE GAIN SECONDS [ANT [TS|-]]        receive; TS: write the transport stream there (- = standard output, for a player)
+//   When the frames carry packets (GSE) and no transport stream, TS gets a record for each: size of the data, protocol (2 bytes each, high byte first), size of the label (1 byte), label, data
 //   dvb_b210_rx IMAGE raw  FREQ SYMBOL_RATE GAIN SECONDS ANT FILE.i16        only record the samples the receiver would get
 #include "dvb_words.hpp"
+#include "../../gse/gse.hpp"
 #include <uhd/types/wb_iface.hpp>
 #include <uhd/usrp/multi_usrp.hpp>
 #include <chrono>
@@ -24,13 +26,15 @@ int main(int c, char** v)
     u->set_rx_antenna(ant); if (test) u->set_rx_gain(0); else { u->set_rx_freq(uhd::tune_request_t(atof(v[3]), RS)); u->set_rx_gain(atof(v[5])); u->set_rx_bandwidth(std::max(RS * 3.6, 200e3)); }      // the signal is RS beside the oscillator, so it reaches out to 1.6 RS (roll-off 0.35: 1.68 RS): a narrower filter tilts it
     fprintf(stderr, "clock %.4f MHz, %.0f clocks per symbol, %.1f samples/s, %.0f Hz, gain %.0f, antenna %s\n", u->get_master_clock_rate() / 1e6, 2. * d, u->get_rx_rate(), u->get_rx_freq(), u->get_rx_gain(), ant.c_str());
     FILE* fo = out == "-" ? stdout : out.empty() ? nullptr : fopen(out.c_str(), "wb"); if (!out.empty() && !fo) { perror(out.c_str()); return 1; } auto st = u->get_rx_stream(uhd::stream_args_t("sc16", "sc16")); std::vector<std::complex<int16_t>> b(st->get_max_num_samps()); uhd::rx_metadata_t md;
-    Words w; Transport t; long got = 0, over = 0, bad = 0, fixed = 0, passes = 0, per_code[64] = {}; t.packet = [&](const uint8_t* p, bool) { if (fo) { fwrite(p, 1, 188, fo); } };
-    w.frame = [&](const Words::Frame& f) { if (f.ok && f.header_ok) { per_code[f.code]++; fixed += f.fixed; passes += f.passes; } else bad++; t.frame(f); };
+    Words w; Transport t; static Gse g; long got = 0, over = 0, bad = 0, fixed = 0, passes = 0, per_code[64] = {}; t.packet = [&](const uint8_t* p, bool) { if (fo) { fwrite(p, 1, 188, fo); } };
+    w.frame = [&](const Words::Frame& f) { if (f.ok && f.header_ok) { per_code[f.code]++; fixed += f.fixed; passes += f.passes; } else bad++; if (f.ok && f.header_ok && f.bytes.size() > 9 && Gse::generic(f.bytes.data())) g.frame(f.bytes.data(), f.bytes.size()); else { g.lost(); t.frame(f); } };
+    g.packet = [&](const Gse::Packet& p) { if (!fo) return; const uint8_t h[5] = { uint8_t(p.size >> 8), uint8_t(p.size), uint8_t(p.protocol >> 8), uint8_t(p.protocol), uint8_t(p.label_size) }; fwrite(h, 1, 5, fo); fwrite(p.label, 1, p.label_size, fo); fwrite(p.data, 1, p.size, fo); };
     const auto t0 = std::chrono::steady_clock::now(); auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
     auto report = [&] {
         const long good = w.frames - bad; const double like = w.reading[4] ? 20. * w.reading[3] * 4096. / (434. * w.reading[4]) : 0;
         fprintf(stderr, "%6.1f s: %s, mode %d, header likeness %.0f of 90, carrier %+.0f Hz, frames right %ld, wrong %ld, decoder passes %.1f, bits left for BCH %ld, packets %ld (bad checksum %ld, frames with other contents %ld), headers missed %u of %u, too slow %u, samples lost %u, scale %u, words %ld\n",
-            secs(), w.reading[0] >> 23 ? "locked" : "searching", w.reading[0] & 255, like, -(double)((int32_t)(w.reading[1] << 8) >> 8) / 8388608 * RS, good, bad, good ? double(passes) / good : 0., fixed, t.good, t.bad, t.other, w.reading[7], w.reading[6], w.reading[8], w.reading[9], w.reading[5], got); };
+            secs(), w.reading[0] >> 23 ? "locked" : "searching", w.reading[0] & 255, like, -(double)((int32_t)(w.reading[1] << 8) >> 8) / 8388608 * RS, good, bad, good ? double(passes) / good : 0., fixed, t.good, t.bad, t.other, w.reading[7], w.reading[6], w.reading[8], w.reading[9], w.reading[5], got);
+        if (g.packets || g.bad_packet || g.dropped || g.crc_errors) fprintf(stderr, "          GSE: packets %lld, damaged %lld, unfinished %lld\n", g.packets, g.bad_packet + g.crc_errors + g.bad_header, g.dropped); };
     uhd::stream_cmd_t cmd(uhd::stream_cmd_t::STREAM_MODE_START_CONTINUOUS); cmd.stream_now = true;
     auto take = [&](double timeout) { const size_t k = st->recv(b.data(), b.size(), md, timeout, true); got += k; if (md.error_code == uhd::rx_metadata_t::ERROR_CODE_OVERFLOW) { ++over; w.gap(); t.gap(); }
         if (raw) { if (fo) fwrite(b.data(), 4, k, fo); } else for (size_t i = 0; i < k; i++) w.word((uint32_t)(uint16_t)b[i].real() << 16 | (uint16_t)b[i].imag()); return k; };

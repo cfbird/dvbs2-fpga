@@ -10,6 +10,7 @@ An open DVB-S2 / DVB-S2X receiver in VHDL, from radio samples to checked baseban
 | `decoder/` | LDPC decoder, BCH decoder, descrambler, header check; exact models, tests, size builds |
 | `boards/b210/` | the receiver inside the B210's own FPGA image, in three versions, a host program, and simulations of both together |
 | [`boards/zynq/`](boards/zynq/) | the receiver with AXI connections for a Zynq-7020 (PlutoSky R2). Work in progress: fits and meets the timing, but simulation only so far |
+| [`gse/`](gse/) | 64 voice channels as packets (GSE) in one carrier, and back out again |
 | `encoder/patches/` | for ORI's encoder: 16 S2X modes; a corrected dummy frame generator |
 | `encoder/` | tests of the encoder against GNU Radio |
 | `docs/` | [how it is tested, and why](docs/testing.md); pictures |

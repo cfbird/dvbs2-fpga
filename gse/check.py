@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: CERN-OHL-W-2.0
+"""Tests the packing and both unpackers (gse.py, gse.hpp) against each other, and against Wireshark's GSE decoder if tshark is there.
+Build first: g++ -O1 -g -fsanitize=address,undefined -std=c++17 -o build/unpack_san gse/unpack.cpp"""
+import os, shutil, struct, subprocess, sys, tempfile
+import numpy as np
+import gse, voices as v
+H = os.path.dirname(os.path.abspath(__file__)); U = H + "/../build/unpack_san"; bad = 0
+def report(name, ok, more=""): global bad; bad += not ok; print("ok   " if ok else "WRONG", name, more, flush=True)
+def cpp(frames, K):
+    with tempfile.NamedTemporaryFile(suffix=".bb") as t:
+        t.write(b"".join(f if f is not None else bytes(K) for f in frames)); t.flush(); lost = ",".join(str(i) for i, f in enumerate(frames) if f is None); r = subprocess.run([U, t.name, str(K)] + ([lost] if lost else []), capture_output=True, text=True)
+    if r.returncode: print(r.stderr[:2000]); return None, None
+    return [l for l in r.stdout.splitlines()], dict(zip(r.stderr.split()[::2], map(int, r.stderr.split()[1::2])))
+def py(frames):
+    u = gse.Unpacker(); out = []
+    for k, f in enumerate(frames): out += [f"{k} {p:04x} {l.hex()} {n} {d.hex()}" for p, l, d, n in u.frame(f)]
+    return out, dict(frames=u.n, packets=len(out), bad_header=u.bad_header, bad_packet=u.bad_packet, crc_errors=u.crc_errors, dropped=u.dropped, padding=u.padding)
+def same(frames): a, b = py(frames), cpp(frames, len(next(f for f in frames if f is not None))); return a == b, a
+def voices_in(out):
+    r = []
+    for l in out:
+        _, p, _, _, d = l.split(" ") if l.count(" ") == 4 else (0, "", 0, 0, ""); r += [v.check(bytes.fromhex(d))] if p == "88b5" else []
+    return r
+g = np.random.default_rng(1)
+for mode, rate, label in (("32APSK-9_10", 425e3, 6), ("32APSK-9_10", 425e3, 0), ("16APSK-3_4", 660e3, 6), ("QPSK-1_2", 1.95e6, 6), ("QPSK-1_4", 4e6, 6)):
+    F, d, m = v.run(mode, rate, 4, label=label); ok, (out, n) = same(F); got = voices_in(out); want = {(c, k) for c in range(64) for k in range(99)}
+    report(f"{mode} at {rate / 1e3:.0f} ksym/s, label of {label} bytes: {len(F)} frames, all {len(want)} voice frames once and right, both unpackers equal", ok and None not in got and set(got) == want and len(got) == len(want) and not (n["bad_packet"] | n["dropped"] | n["crc_errors"]), f"split: {sum(l.split(' ')[3] != '1' for l in out)}, directories: {sum(l.split(' ')[1] == '88b6' for l in out)}")
+    if shutil.which("tshark"):
+        from scapy.all import Ether, IP, UDP, Raw, wrpcap
+        with tempfile.TemporaryDirectory() as t:
+            wrpcap(t + "/a.pcap", [Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02") / IP(src="192.0.2.1", dst="192.0.2.2") / UDP(sport=5000, dport=5001) / Raw(bytes([0xB8, 0x5D, 200, i & 255]) + f) for i, f in enumerate(F)])
+            r = subprocess.run(["tshark", "-r", t + "/a.pcap", "--enable-heuristic", "dvb_s2_udp", "-o", "dvb-s2_modeadapt.decode_df:TRUE", "-T", "fields"] + sum((["-e", "dvb-s2_gse." + e] for e in ("data", "reassembled.data", "crc.status", "hdr.length_invalid", "totlength_invalid", "hdr.start", "hdr.stop")), []), capture_output=True, text=True).stdout
+        w = [l.split("\t") for l in r.split("\n") if l]; data = [x for l in w for x in l[0].split(",") if x]; crc = [x for l in w for x in l[2].split(",") if x]; whole = [l.split(" ")[4] for l in out if l.split(" ")[3] == "1"]; split = [l.split(" ")[4] for l in out if l.split(" ")[3] != "1"]
+        report("  Wireshark", len(w) == len(F) and all(x in ("1", "Good") for x in crc) and len(crc) == len(split) and not any(l[3] or l[4] for l in w) and set(whole) <= set(data), f"{len(data)} pieces of data, {len(crc)} checksums right, every unsplit packet the same")
+# the multiplexer close to its limit: every rate leaves another remainder in each frame
+bad_ = []; n = 0; longest = 0
+for mode in ("32APSK-9_10", "16APSK-3_4", "8PSK-5_6", "QPSK-1_2", "QPSK-1_4"):
+    for label in (6, 0):
+        size = v.KBCH[mode.split("-")[1]] // 8 - 10; least = (1600 * (138 + label) + 1000) / (size - 17) * v.symbols(mode)      # symbols per second for voice, one split in each frame and the directory
+        for k in range(12):
+            u = gse.Unpacker(); F, d, m = v.run(mode, least * (1.004 + .006 * k), 6, label=label, contents=False, seed=k, rolloff=(.05, .1, .2)[k % 3]); got = [(p, len(x), c) for f in F for p, l, x, c in u.frame(f)]; n += 1; longest = max(longest, d.max())
+            if sum(g[0] == gse.OPV_VOICE and g[1] == 134 for g in got) != 64 * 149 or sum(g[0] == gse.OPV_LIST for g in got) != 5 or u.dropped or u.crc_errors or u.bad_packet or u.bad_header: bad_.append((mode, label, k, len(got), u.dropped))
+report(f"multiplexer at {n} rates from 0.4 to 7 % above the least: all voice frames and directories arrive", not bad_, f"longest delay {1e3 * longest:.0f} ms {bad_[:3]}")
+m = v.Mux(58192, label=0); u = gse.Unpacker(); got = 0                                     # 60 voice frames for each frame that holds 52
+for i in range(300): [m.voice(v.voice(j, i)) for j in range(60)]; m.directory(bytes(901)); got += len([1 for p, l, x, c in u.frame(m.frame()) if p == gse.OPV_LIST or v.check(x)])
+report("too many voices: the oldest are thrown away, the rest is right", m.dropped > 1000 and len(m.queue) <= 256 and not u.dropped and not u.crc_errors and got > 300 * 50, f"{got} packets, {m.dropped} thrown away")
+# lost frames
+F, _, _ = v.run("32APSK-9_10", 425e3, 8); lost = set(g.choice(len(F), len(F) // 10, replace=False)); L = [None if i in lost else f for i, f in enumerate(F)]; ok, (out, n) = same(L); got = voices_in(out); a = {l.split(" ", 1)[1] for l in py(F)[0]}
+report(f"{len(lost)} of {len(F)} frames lost", ok and None not in got and {l.split(" ", 1)[1] for l in out} <= a, f"{len(got)} voice frames of {64 * 199} arrive, all right; at most {max(np.bincount([int(l.split(' ')[0]) for l in py(F)[0]]))} packets end in one frame")
+# bit errors, with the header left alone or made valid again; the voice frames that come out wrong are those without a CRC
+worst = 0
+for r in range(40):
+    X = []
+    for f in F[:60]:
+        b = bytearray(f)
+        for i in g.integers(80, 8 * len(b), g.integers(0, 30)): b[i // 8] ^= 128 >> i % 8
+        if r % 4 == 1: b[4:6] = struct.pack(">H", int(g.integers(0, 8193)) * 8 & 0xFFFF); b[9] = gse.crc8(b[:9])
+        X.append(bytes(b))
+    ok, (out, n) = same(X); worst += not ok
+report("40 x 60 frames with bit errors and wrong lengths: both unpackers equal, no step outside the memory", not worst)
+worst = 0; made = 0
+for r in range(60):                                                # random packets: all label types, re-use, few fragment IDs
+    X = []
+    for _ in range(80):
+        d = b""
+        for _ in range(g.integers(0, 40)): n = int(g.integers(0, 60)); d += struct.pack(">H", int(g.integers(0, 16)) << 12 | (n if g.random() < .97 else int(g.integers(0, 4096)))) + (bytes([int(g.integers(0, 4))]) + struct.pack(">H", n + int(g.integers(-4, 40)) & 0xFFFF) + g.bytes(60))[:n]
+        X.append(gse.bbframe(d[:1990], 16008) if g.random() < .95 else g.bytes(2001))
+    ok, (out, n) = same(X); worst += not ok; made += len(out)
+report("60 x 80 frames of random packets: both unpackers equal, no step outside the memory", not worst, f"{made} packets")
+# many PDUs open at once, in many pieces, mixed, with label re-use between them
+pd = [(int(g.integers(0x600, 65536)), g.bytes((0, 3, 6)[i % 3]), g.bytes(int(g.integers(1, 2500)))) for i in range(256)]; q = [gse.Fragments(i, *p) for i, p in enumerate(pd)]; X = []; done = []
+while q:
+    room = 1991; d = b""
+    while q and room > 60:
+        i = int(g.integers(0, len(q))); b, end = q[i].take(min(room, int(g.integers(20, 700)))); d += b; room -= len(b)
+        if end: done.append(q.pop(i).fid)
+    X.append(gse.bbframe(d, 16008))
+ok, (out, n) = same(X); report(f"256 PDUs open at once, mixed over {len(X)} frames", len(X) <= 256 and ok and [tuple(l.split(" ")[1:3]) + (l.split(" ")[4],) for l in out] == [(f"{pd[i][0]:04x}", pd[i][1].hex(), pd[i][2].hex()) for i in done], f"{len(out)} arrive")
+print("all right" if not bad else f"{bad} WRONG"); sys.exit(bad > 0)
