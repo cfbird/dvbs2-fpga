@@ -21,7 +21,7 @@ python3 gse/through.py 32APSK-9_10 425e3 4 17.5 label=0 keep=/tmp/v; build/dvb_b
 
 ## Results
 
-Everything here is calculation, simulation, or stored samples in the chip. Nothing of it has been on the air yet.
+Everything here is calculation, simulation, or stored samples in the chip, except for one pass over the air.
 
 **All the way**, 64 voices, normal frames with pilots, roll-off 0.05, clock and carrier wrong by 20 ppm and 0.5 % of the symbol rate:
 
@@ -35,6 +35,8 @@ Everything here is calculation, simulation, or stored samples in the chip. Nothi
 These are 2 to 4 seconds each, so they show that it works, not how rarely it fails.
 
 **In the chip of a USRP B210**, 32APSK 9/10 at roll-off 0.05, the samples stored and sent over USB: 6,336 of 6,336 voice frames and three directories at 17.5 dB, and 3,136 of 3,136 at 16.4 dB, byte for byte and in order.
+
+**Over the air**, one pass on 2026-12-30: a bladeRF x40 sends 8 seconds of the 64 voices to the B210 a few metres away, 32APSK 9/10, 425 ksym/s, roll-off 0.05. 10,071 of 12,736 voice frames arrived, all of them right; 53 of 255 baseband frames were lost. They were lost in six stretches of up to 0.9 seconds, while the receiver stayed locked. Its readings in between say 17.5 to 22 dB; the same setup had shown 23 to 24 dB that morning and lost nothing, and this mode needs a little over 16 dB. So the signal most likely faded below that for moments. An interfering signal is also possible, as no recording was made that could tell. A link in this mode needs more in reserve than this one had.
 
 **The least symbol rate** for 64 voices and the directory, and the width at roll-off 0.05. "Label": the station's callsign in the packet header, 6 bytes; without it the callsign is still in the voice frame itself.
 
