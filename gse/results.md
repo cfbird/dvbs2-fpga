@@ -8,6 +8,7 @@ From the top folder:
 
 ```sh
 g++ -O1 -g -fsanitize=address,undefined -std=c++17 -o build/unpack_san gse/unpack.cpp
+python3 gse/check_pictures.py build/speech.opv build/pictures.pic   # the pictures
 python3 gse/check_sound.py build/speech.opv                     # the player
 python3 gse/check.py                                            # with tshark installed also against Wireshark's decoder
 python3 gse/through.py 32APSK-9_10 425e3 4 17.5 label=0         # mode, symbols per second, seconds, Es/N0; needs decoder/work/model
@@ -35,7 +36,7 @@ These are 2 to 4 seconds each, so they show that it works, not how rarely it fai
 
 ## In the chip
 
-In the chip of a USRP B210: 32APSK 9/10 at roll-off 0.05, the samples stored and sent over USB: 6,336 of 6,336 voice frames and three directories at 17.5 dB, and 3,136 of 3,136 at 16.4 dB, byte for byte and in order. Without the headers that repeat, at 272 ksym/s and 16.4 dB, 6,336 of 6,336. With speech, 9 seconds of 32APSK 3/4 at 326 ksym/s and 13.2 dB: 14,336 of 14,336, all played. The second pass over the air was made with an earlier format that had a checksum of one byte in place of two, the third with the present one.
+In the chip of a USRP B210: 32APSK 9/10 at roll-off 0.05, the samples stored and sent over USB: 6,336 of 6,336 voice frames and three directories at 17.5 dB, and 3,136 of 3,136 at 16.4 dB, byte for byte and in order. Without the headers that repeat, at 272 ksym/s and 16.4 dB, 6,336 of 6,336. With speech, 9 seconds of 32APSK 3/4 at 326 ksym/s and 13.2 dB: 14,336 of 14,336, all played. With 32 stations and pictures, the same mode, rate and time: 7,168 of 7,168 voice frames and 256 of 256 pictures, each byte for byte as sent. The second pass over the air was made with an earlier format that had a checksum of one byte in place of two, the third with the present one.
 
 ## Over the air
 

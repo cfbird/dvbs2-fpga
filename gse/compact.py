@@ -5,6 +5,7 @@ Packets of protocol type 0x88B6, told apart by their first byte:
   0vcccccc check(2) seq sound(80)   voice frame of channel c: the headers follow from the last whole frame with the same v
   10cccccc v frame(134)            whole frame; starts or renews what the receiver knows of the channel
   11000000 ...                     directory of the stations
+  11000001 c n at(2) size(2) ...   piece of picture n of channel c, from byte `at` on (pictures.py)
 check: CRC-16 (0x1021, begins with 0xFFFF) of the 52 rebuilt header bytes.  seq: low byte of the RTP sequence number.  The sender rebuilds each frame itself and sends it whole if one byte differs (text, data, another codec), so nothing is ever changed on the way."""
 import struct
 from gse import _table

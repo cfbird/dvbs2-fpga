@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: CERN-OHL-W-2.0
 """Speech for the voice channels: Opus as in the Opulent Voice protocol, 16 kbit/s at a constant rate, 40 ms and 80 bytes a frame, one channel at 48 kHz.  Needs libopus and ffmpeg.
-  speech.py make OUT.opv [CHANNEL=FILE ...] [from=OLD.opv]      speech for 64 channels (1 to 64): the files given, any format ffmpeg reads; the others from OLD.opv, or from a synthesizer that says which station it is
+  speech.py make OUT.opv [CHANNEL=FILE ...] [from=OLD.opv] [trim=1]      speech for 64 channels (1 to 64): the files given, any format ffmpeg reads; the others from OLD.opv, or from a synthesizer that says which station it is.  trim=0: keep silence at the beginning (when pictures belong to it)
   speech.py record OUT.wav [SECONDS=12] [SOURCE]       records from the microphone; SOURCE as `pactl list short sources` names it
   speech.py play OUT.opv CHANNEL WAV                   one channel decoded again
 OUT.opv: number of channels (1 byte); for each channel the number of frames (2 bytes, high byte first) and the frames."""
@@ -36,18 +36,18 @@ def encode(pcm):
     pcm = np.concatenate([pcm, np.zeros(-len(pcm) % N, np.int16)]).reshape(-1, N); e = Encoder(); [e.encode(x) for x in pcm[-5:]]; return [e.encode(x) for x in pcm]
 def ffmpeg(*a): return np.frombuffer(subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", *a, "-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"], check=True, stdout=subprocess.PIPE).stdout, np.int16)
 EVEN = "highpass=f=90,loudnorm=I=-19:TP=-2:LRA=7"                  # the same loudness for all
-def file(path): return ffmpeg("-i", path, "-t", "60", "-af", "silenceremove=start_periods=1:start_threshold=-45dB," + EVEN)
+def file(path, trim=True): return ffmpeg("-i", path, "-vn", "-t", "60", "-af", ("silenceremove=start_periods=1:start_threshold=-45dB," if trim else "") + EVEN)
 SAY = ("The band is quiet tonight and the coffee is fresh.", "I am calling from a hill above the desert.", "The antenna is on the roof and the snow is on the antenna.", "My signal is very small, but all of it is mine.", "I built this radio from spare parts.", "The moon is up and the noise is down.",
        "Please tell me how you hear me.", "There are sixty three other people in this carrier.", "I have been on the air since this morning.", "The satellite is a long way up.", "This channel is about five kilohertz wide.")
 def synthetic(ch):
     """Station ch + 1 says its number, twice, and a sentence.  Four voices, each at several pitches."""
     who = ("slt", "rms", "awb", "kal16")[ch % 4]; pitch = 1 + .045 * (ch // 4 % 7 - 3)
     with tempfile.NamedTemporaryFile("w", suffix=".txt") as t: t.write(f"This is test station {ch + 1}. {SAY[ch % len(SAY)]} Test station {ch + 1}, listening."); t.flush(); return ffmpeg("-f", "lavfi", "-i", f"flite=textfile={t.name}:voice={who}", "-af", f"aresample=48000,asetrate={48000 * pitch:.0f},aresample=48000,atempo={1 / pitch:.4f},{EVEN}")
-def make(out, given={}, old=None, channels=64):
+def make(out, given={}, old=None, channels=64, trim=True):
     L = load(old) if old else [None] * channels; g = np.random.default_rng(64); d = bytes([len(L)])
     for ch, f in enumerate(L):
         rest = np.zeros(int(RATE * g.uniform(.5, 1.6)), np.int16)          # a pause of its own for each, so they do not all begin again together
-        if ch in given or f is None: f = encode(np.concatenate([file(given[ch]) if ch in given else synthetic(ch), rest]))
+        if ch in given or f is None: p = np.concatenate([file(given[ch], trim) if ch in given else synthetic(ch), rest]); f = encode(np.concatenate([p, np.zeros(-len(p) % RATE, np.int16)]))      # whole seconds, for the pictures
         d += struct.pack(">H", len(f)) + b"".join(f)
     open(out, "wb").write(d)
 def load(path):
@@ -61,7 +61,7 @@ def record(out, seconds=12, source="default"):
     print(f"speak now, {seconds:.0f} seconds", flush=True); p = ffmpeg("-f", "pulse", "-i", source, "-t", str(seconds)); wav(out, p); q = np.abs(p.astype(float)); print(f"done: {len(p) / RATE:.1f} s, loudest {20 * np.log10(max(q.max(), 1) / 32768):.0f} dB, middle {20 * np.log10(max(np.median(q), 1) / 32768):.0f} dB of full scale")
 if __name__ == "__main__":
     a = sys.argv[1:]
-    if a[:1] == ["make"] and len(a) > 1: o = dict(x.split("=", 1) for x in a[2:]); old = o.pop("from", None); make(a[1], {int(k) - 1: f for k, f in o.items()}, old); L = load(a[1]); print(f"{len(L)} channels, {min(map(len, L)) * .04:.1f} to {max(map(len, L)) * .04:.1f} s each")
+    if a[:1] == ["make"] and len(a) > 1: o = dict(x.split("=", 1) for x in a[2:]); old = o.pop("from", None); trim = o.pop("trim", "1") == "1"; make(a[1], {int(k) - 1: f for k, f in o.items()}, old, trim=trim); L = load(a[1]); print(f"{len(L)} channels, {min(map(len, L)) * .04:.1f} to {max(map(len, L)) * .04:.1f} s each")
     elif a[:1] == ["record"] and len(a) > 1: record(a[1], *map(float, a[2:3]), *a[3:4])
     elif a[:1] == ["play"] and len(a) == 4: d = Decoder(); wav(a[3], np.concatenate([d.decode(x) for x in load(a[1])[int(a[2]) - 1]]))
     else: sys.exit(__doc__)

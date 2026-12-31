@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: CERN-OHL-W-2.0
-"""Plays one of the stations in a carrier with many voices.  A page in the browser of this computer shows them all: who is on, who is talking, and a click listens in.
+"""Plays one of the stations in a carrier with many voices.  A page in the browser of this computer shows them all: who is on, who is talking, their pictures if they send some, and a click listens in.
   listen.py FILE                    packets that dvb_b210_rx or through.py has written, at the speed they came
   listen.py FILE follow=1           a file that is still being written
   dvb_b210_rx IMAGE live ... - | listen.py -
-Options: station=TEST-07, page=8064 (0: none), depth=3 (40 ms frames kept before a station begins), loop=1, out=FILE.wav (no loudspeaker, no page, as fast as it goes; needs station).  Needs libopus and aplay."""
-import fcntl, http.server, json, os, select, struct, subprocess, sys, threading, time
+Options: station=TEST-07, page=8064 (0: none), depth=3 (40 ms frames kept before a station begins), loop=1, save=FOLDER (keeps every picture), out=FILE.wav (no loudspeaker, no page, as fast as it goes; needs station).  Needs libopus and aplay."""
+import fcntl, http.server, json, os, select, struct, subprocess, sys, threading, time, urllib.parse
 import numpy as np
-import compact, speech
+import compact, pictures, speech
 from gse import OPV_VOICE, OPV_LIST
 from voices import name
 T = .04
@@ -62,8 +62,9 @@ class Station:
             for _ in range(s.least - depth + 1): s.skip()
             s.ticks = 0; s.least = 99
         s.level = max(float(np.sqrt(np.mean(np.square(pcm, dtype=np.float32)))) / 32768, s.level * .7); return pcm
+def proper(who): return bool(who) and "\0" not in who             # six bytes can also say things that are no callsign
 class Player:
-    def __init__(s, depth=3): s.depth = min(max(depth, 1), 20); s.stations = {}; s.unpack = compact.Unpacker(); s.rest = b""; s.pick = None; s.other = 0; s.listed = []; s.lock = threading.Lock()
+    def __init__(s, depth=3): s.depth = min(max(depth, 1), 20); s.stations = {}; s.unpack = compact.Unpacker(); s.pieces = pictures.Pieces(); s.pics = {}; s.count = 0; s.save = None; s.rest = b""; s.pick = None; s.other = 0; s.listed = []; s.lock = threading.Lock()
     def records(s, data):
         """Cuts bytes into packets"""
         b = s.rest + data; i = 0; out = []
@@ -77,11 +78,23 @@ class Player:
         if p == OPV_LIST and d[:1] == b"\xc0":
             if len(d) >= 6 and len(d) == 6 + 14 * d[5]: s.listed = [name(d[6 + 14 * k:12 + 14 * k]) for k in range(d[5])]
             return None
+        if p == OPV_LIST and d[:1] == b"\xc1":
+            x = s.pieces.put(d)
+            who = x and name(x[2])
+            if x and proper(who):
+                b = pictures.avif(x[5], x[3], x[4])
+                with s.lock:
+                    if who not in s.pics and len(s.pics) >= 256: del s.pics[min(s.pics, key=lambda k: s.pics[k][0])]      # the oldest
+                    s.count += 1; s.pics[who] = (s.count, b)
+                if s.save and s.count < 100000: open(f"{s.save}/{s.count:05d}_{who.replace('/', '_').replace('.', '_')}.avif", "wb").write(b)
+            return None
         if p == OPV_LIST: d = s.unpack.unpack(d)
         elif p != OPV_VOICE: s.other += 1; return None
         o = d and compact.opened(d)
         if not o or o[1][28] != 0x80 or o[1][29] & 127 != 96: s.other += 1; return None      # text, data or damaged
-        who = name(o[0][:6]); n = struct.unpack(">H", o[1][30:32])[0]
+        who = name(o[0][:6])
+        if not proper(who): s.other += 1; return None
+        n = struct.unpack(">H", o[1][30:32])[0]
         with s.lock:
             if who not in s.stations and len(s.stations) >= 256:
                 k = max((k for k in s.stations if k != s.pick and not s.stations[k].run), key=lambda k: s.stations[k].wait, default=None)
@@ -98,13 +111,13 @@ class Player:
                 if z.wait > 50 and not z.good and k != s.pick: del s.stations[k]      # never was a station
         return np.zeros(speech.N, np.int16) if out is None else out
     def state(s):
-        with s.lock: return dict(pick=s.pick, stations=[dict(name=k, on=z.run, db=round(20 * np.log10(max(z.level, 1e-4)), 1), good=z.good, lost=z.lost) for k, z in sorted(s.stations.items())], silent=sorted(set(s.listed) - set(s.stations)))
+        with s.lock: return dict(pick=s.pick, pictures=s.pieces.good, lost=s.pieces.lost, stations=[dict(name=k, pic=s.pics.get(k, (0,))[0], on=z.run, db=round(20 * np.log10(max(z.level, 1e-4)), 1), good=z.good, lost=z.lost) for k, z in sorted(s.stations.items())], silent=sorted(set(s.listed) - set(s.stations)))
 class Recorded:
     """A finished file, given out at the speed it came: frame n of a station is due n * 40 ms after its first one"""
     def __init__(s, player, path, loop=False): s.p = player; s.all = player.records(open(path, "rb").read()); s.i = 0; s.loop = loop; s.first = {}
     def feed(s, t):
         while s.i < len(s.all) or s.loop and s.all:
-            if s.i == len(s.all): s.i = 0; s.first.clear(); s.p.unpack = compact.Unpacker()
+            if s.i == len(s.all): s.i = 0; s.first.clear(); s.p.unpack = compact.Unpacker(); s.p.pieces.last.clear()
             r = s.p.packet(*s.all[s.i]); s.i += 1
             if r:
                 a = s.first.setdefault(r[0], (t, r[1]))
@@ -129,27 +142,34 @@ PAGE = r"""<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="view
 @media(prefers-color-scheme:dark){:root{--bg:#1a1a19;--ink:#fff;--dim:#b5b4ab;--line:#3a3a37;--card:#232322;--bar:#3987e5;--pick:#1d3350}}
 *{box-sizing:border-box}body{margin:0;padding:20px;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif}
 header{display:flex;flex-wrap:wrap;gap:6px 20px;align-items:baseline;margin-bottom:16px}h1{font-size:20px;margin:0}#now{font-weight:600}#sum{color:var(--dim)}
+img{display:block;background:var(--line)}#big{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;margin-bottom:16px}#big[hidden]{display:none}#big img{width:min(480px,100%);aspect-ratio:4/3;border-radius:8px}
+button img{width:calc(100% + 20px);margin:-8px -10px 6px;aspect-ratio:4/3;border-radius:7px 7px 0 0}
 #all{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:8px}
 button{font:inherit;color:inherit;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;cursor:pointer}
 button[aria-pressed=true]{background:var(--pick);border-color:var(--bar);box-shadow:0 0 0 1px var(--bar)}button.off{opacity:.5}button:focus-visible{outline:2px solid var(--bar);outline-offset:2px}
 .n{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}.n small{color:var(--dim)}.m{height:6px;margin-top:6px;border-radius:3px;background:var(--line);overflow:hidden}.m i{display:block;height:100%;background:var(--bar);transform-origin:left;transform:scaleX(0);transition:transform .1s linear}
-</style><header><h1>Voices in one carrier</h1><span id="now" role="status"></span><span id="sum"></span></header><main id="all"></main><script>
-const all=document.getElementById("all"),now=document.getElementById("now"),sum=document.getElementById("sum"),B={};let picked=null,busy=false;
+</style><header><h1>Voices in one carrier</h1><span id="now" role="status"></span><span id="sum"></span></header><section id="big" hidden><img alt=""></section><main id="all"></main><script>
+const all=document.getElementById("all"),now=document.getElementById("now"),sum=document.getElementById("sum"),big=document.getElementById("big"),large=big.firstChild,B={};let picked=null,busy=false;
 const pick=n=>fetch("/pick",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({station:n})}).then(look);
+const show=(i,n,k)=>{const u="/picture?n="+k+"&station="+encodeURIComponent(n);if(i.dataset.u!==u){i.dataset.u=u;i.src=u;i.alt="Picture from "+n}};
 function card(n){const b=document.createElement("button"),t=document.createElement("div"),a=document.createElement("span"),l=document.createElement("small"),m=document.createElement("div"),i=document.createElement("i");t.className="n";m.className="m";a.textContent=n;t.append(a,l);m.append(i);b.append(t,m);b.onclick=()=>pick(picked===n?null:n);B[n]={b,l,i};const next=Object.keys(B).sort()[Object.keys(B).sort().indexOf(n)+1];all.insertBefore(b,next?B[next].b:null)}
-async function look(){if(busy)return;busy=true;try{const s=await(await fetch("/state")).json();picked=s.pick;let on=0,good=0,lost=0;for(const z of s.stations){if(!B[z.name])card(z.name);const c=B[z.name];c.b.setAttribute("aria-pressed",z.name===picked);c.b.className=z.on?"":"off";c.i.style.transform=`scaleX(${Math.max(0,Math.min(1,(z.db+50)/40))})`;c.l.textContent=z.lost?z.lost+" lost":"";c.l.title="voice frames of 40 ms that did not arrive";on+=z.on;good+=z.good;lost+=z.lost}
-now.textContent=picked?"Listening to "+picked:"Click a station to listen";sum.textContent=`${on} on the air, ${lost} of ${good+lost} voice frames lost`}catch(e){now.textContent="The player has ended";sum.textContent=""}busy=false}
+async function look(){if(busy)return;busy=true;try{const s=await(await fetch("/state")).json();picked=s.pick;let on=0,good=0,lost=0,seen=0;const there=new Set(s.stations.map(z=>z.name));for(const n of Object.keys(B))if(!there.has(n)){B[n].b.remove();delete B[n]}for(const z of s.stations){if(!B[z.name])card(z.name);const c=B[z.name];if(z.pic){if(!c.p){c.p=document.createElement("img");c.b.prepend(c.p)}show(c.p,z.name,z.pic);if(z.name===picked){seen=1;show(large,z.name,z.pic)}}c.b.setAttribute("aria-pressed",z.name===picked);c.b.className=z.on?"":"off";c.i.style.transform=`scaleX(${Math.max(0,Math.min(1,(z.db+50)/40))})`;c.l.textContent=z.lost?z.lost+" lost":"";c.l.title="voice frames of 40 ms that did not arrive";on+=z.on;good+=z.good;lost+=z.lost}
+now.textContent=picked?"Listening to "+picked:"Click a station to listen";big.hidden=!seen;sum.textContent=`${on} on the air, ${lost} of ${good+lost} voice frames lost`+(s.pictures?`, ${s.lost} of ${s.pictures+s.lost} pictures`:"")}catch(e){now.textContent="The player has ended";sum.textContent=""}busy=false}
 document.onkeydown=e=>{const k=Object.keys(B).sort(),d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d&&k.length){e.preventDefault();pick(k[(k.indexOf(picked)+d+k.length)%k.length])}else if(e.key==="Escape")pick(null)};
 setInterval(look,120);look()</script></html>"""
 def page(player, port):
     class H(http.server.BaseHTTPRequestHandler):
         timeout = 10
-        def say(s, body, kind): s.send_response(200); s.send_header("Content-Type", kind); s.send_header("Content-Length", str(len(body))); s.send_header("Cache-Control", "no-store"); s.send_header("X-Frame-Options", "DENY"); s.end_headers(); s.wfile.write(body)
+        def say(s, body, kind): s.send_response(200); s.send_header("Content-Type", kind); s.send_header("Content-Length", str(len(body))); s.send_header("Cache-Control", "no-store"); s.send_header("X-Frame-Options", "DENY"); s.send_header("X-Content-Type-Options", "nosniff"); s.end_headers(); s.wfile.write(body)
         def ours(s): return s.headers.get("Host", "").rsplit(":", 1)[0] in ("localhost", "127.0.0.1") or s.send_error(403)      # no other name may lead here
         def do_GET(s):
             if not s.ours(): return
             if s.path == "/": s.say(PAGE.encode(), "text/html; charset=utf-8")
             elif s.path == "/state": s.say(json.dumps(player.state()).encode(), "application/json")
+            elif s.path.startswith("/picture?"):                   # /picture?n=COUNT&station=NAME; the count is for the browser's memory only
+                k = urllib.parse.parse_qs(s.path[9:]).get("station", [""])[0]
+                with player.lock: b = player.pics.get(k, (0, None))[1]
+                s.say(b, "image/avif") if b else s.send_error(404)
             else: s.send_error(404)
         def do_POST(s):
             if not s.ours(): return
@@ -165,7 +185,7 @@ def page(player, port):
 def main():
     a = [x for x in sys.argv[1:] if "=" not in x]; o = dict(x.split("=", 1) for x in sys.argv[1:] if "=" in x)
     if len(a) != 1: sys.exit(__doc__)
-    p = Player(int(o.get("depth", 3))); p.pick = o.get("station"); live = a[0] == "-" or o.get("follow") == "1"; src = Live(p, a[0]) if live else Recorded(p, a[0], o.get("loop") == "1"); out = o.get("out"); k = 0; sound = []
+    p = Player(int(o.get("depth", 3))); p.pick = o.get("station"); p.save = o.get("save"); p.save and os.makedirs(p.save, exist_ok=True); live = a[0] == "-" or o.get("follow") == "1"; src = Live(p, a[0]) if live else Recorded(p, a[0], o.get("loop") == "1"); out = o.get("out"); k = 0; sound = []
     if out and (live or not p.pick): sys.exit("out= needs a finished file and a station")
     port = int(o.get("page", 8064))
     if port and not out: page(p, port); print(f"http://localhost:{port}   (Ctrl-C ends)", flush=True)
@@ -174,5 +194,5 @@ def main():
         while idle < 10: more = src.feed(k * T); x = p.tick(); k += 1; sound.append(x) if out else to.write(x); idle = 0 if more or any(z.run for z in p.stations.values()) else idle + 1
     except (KeyboardInterrupt, BrokenPipeError): pass
     if out: speech.wav(out, np.concatenate(sound))
-    z = p.stations.values(); print(f"{len(z)} stations, {sum(x.good for x in z)} voice frames played, {sum(x.lost for x in z)} lost, {sum(x.late for x in z)} too late, {sum(x.skipped for x in z)} skipped; {p.unpack.waiting} without known headers, {p.unpack.wrong + p.other} others or damaged")
+    z = p.stations.values(); print(f"{len(z)} stations, {sum(x.good for x in z)} voice frames played, {sum(x.lost for x in z)} lost, {sum(x.late for x in z)} too late, {sum(x.skipped for x in z)} skipped; {p.unpack.waiting} without known headers, {p.unpack.wrong + p.other} others or damaged" + (f"; {p.pieces.good} pictures, {p.pieces.lost} missing, {p.pieces.bad} damaged" if p.pieces.good else ""))
 if __name__ == "__main__": main()

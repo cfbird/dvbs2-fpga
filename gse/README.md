@@ -1,6 +1,6 @@
 # Many voices in one carrier
 
-64 [Opulent Voice](https://github.com/OpenResearchInstitute/interlocutor) channels in one DVB-S2 carrier, and a player to listen to them. With 32APSK 3/4 and a roll-off of 0.05 they fit into 342 kHz, and that has been received over the air without an error.
+64 [Opulent Voice](https://github.com/OpenResearchInstitute/interlocutor) channels in one DVB-S2 carrier, and a player to listen to them. With 32APSK 3/4 and a roll-off of 0.05 they fit into 342 kHz, and that has been received over the air without an error. Or [32 channels with a picture every second](#pictures) in the same width; that has been through the chip, not over the air yet.
 
 ![The player's page: 64 stations with their sound levels, one of them chosen](player.png)
 
@@ -25,6 +25,25 @@ Opus runs with the settings of ORI's own program, Interlocutor: 16 kbit/s at a c
 - A station begins when three frames of it are there. With 32APSK 3/4 at 326 ksym/s a voice frame then spends 0.18 seconds between the sender's multiplexer and the player's output (calculated); recording, error correction and the sound card come on top. For a frame that is missing, Opus fills in something that fits what came before. If nothing more comes, the player waits for 0.2 seconds and then calls the station silent.
 - The loudspeaker's clock sets the pace. If the sender's clock is faster, a frame is left out from time to time; if it is slower, one is filled in: 9 or 10 an hour if the clocks differ by 100 millionths. If more frames wait than needed, after a stall for example, the player leaves some out.
 - The page answers only on the computer itself.
+
+## Pictures
+
+![The player with 32 stations, each with a picture; one of them large](pictures.png)
+
+With 32 stations in place of 64, each has room for a monochrome still of 160 x 120 every second beside its voice, a kind of slow-scan television. The stations above are drawn (`pictures.py`), with mouths that follow the speech; this is how they came out of the B210's chip.
+
+```sh
+python3 gse/pictures.py make build/pictures.pic build/speech.opv            # 1=VIDEO puts a film in the place of station 1
+python3 gse/through.py 32APSK-3_4 326e3 9 13.2 small=1 speech=build/speech.opv pictures=build/pictures.pic packets=/tmp/p.gse
+python3 gse/listen.py /tmp/p.gse loop=1                                     # save=FOLDER keeps the pictures
+```
+
+- Each picture is an AV1 still of at most 2250 bytes, about 18 kbit/s. The wrapping that makes a file of it (AVIF, 248 bytes) is always the same, so the receiver adds it.
+- Voice goes first, then the directory; pictures get what is left, in pieces that fit. The voices do not wait any longer because of them. If the carrier is too slow, pictures are left out, for every station the same number, and the voices stay.
+- Every picture stands alone and has a checksum, which also covers whose it is. If a piece is lost, that picture is not shown, and the next one comes a second later.
+- Calculated least width at roll-off 0.05: 338 kHz with 32APSK 3/4 (322.3 ksym/s), 281 kHz with 32APSK 9/10 (268.0 ksym/s).
+
+`check_pictures.py` tests it: losses, damaged and mixed-up pieces, a carrier that is too slow, and the C++ receiver.
 
 ## Over the air
 
@@ -73,11 +92,13 @@ ROHC (RFC 5795) does the same for the IP, UDP and RTP headers and has a place in
 | `through.py` | all the way: modulator, made-up channel, the receiver's exact model, error correction, packets, voices |
 | `speech.py` | speech for the channels: from sound files, from the microphone, or from a synthesizer |
 | `listen.py` | the player: a page that shows all stations; click one to hear it |
-| `check.py`, `check_sound.py` | the tests: [how to run them, and all results](results.md) |
+| `pictures.py` | pictures for the channels: drawn, or from a video; into pieces and back |
+| `check.py`, `check_sound.py`, `check_pictures.py` | the tests: [how to run them, and all results](results.md) |
 
 ## Not there yet
 
 - The unpacking runs on the computer, not in the FPGA.
-- Nothing sends from a microphone live; recordings only.
+- Nothing sends from a microphone or a camera live; recordings only.
+- Pictures have not been over the air. Moving pictures would fit too: a try with 17 kbit/s gave 5 a second at 240 x 180, but one lost piece would spoil the next seconds.
 - All the passes over the air went a few metres.
 - The layout follows ORI's published plan (one packet for each voice frame, the callsign as label, a directory once a second), but nobody at ORI has checked it. `check.py` compares it with Wireshark's decoder.

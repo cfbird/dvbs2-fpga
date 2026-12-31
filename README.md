@@ -37,7 +37,7 @@ In the first two, only the first frame of each burst is missing; the receiver ne
 | [`demod/`](demod/), [`decoder/`](decoder/) | the receiver in VHDL, its exact model in C++ and Python, and the tests. [How it works](docs/receiver.md) |
 | [`boards/b210/`](boards/b210/) | the receiver in the USRP B210: three versions, the host program, all live results |
 | [`boards/zynq/`](boards/zynq/) | the receiver for the Zynq-7020, with Linux driver. Simulation only so far |
-| [`gse/`](gse/) | 64 Opulent Voice channels in one carrier, and a player to listen to them |
+| [`gse/`](gse/) | 64 Opulent Voice channels in one carrier, or 32 with a picture every second, and a player for them |
 | [`encoder/`](encoder/) | for ORI's encoder: 16 S2X modes, corrected dummy frames, tests against GNU Radio |
 | [`research/`](research/) | what was found out on the way: steep edges, the decoder's word lengths, narrow carriers for many voices |
 | [`docs/testing.md`](docs/testing.md) | how all this is tested and why, every command, and the faults it found |

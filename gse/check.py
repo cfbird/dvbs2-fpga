@@ -16,7 +16,7 @@ def py(frames, whole=False):
     u = gse.Unpacker(); z = compact.Unpacker(); out = []
     for k, f in enumerate(frames):
         for p, l, d, n in u.frame(f):
-            if whole and p == gse.OPV_LIST and d and d[0] != 0xC0: p, d = gse.OPV_VOICE, z.unpack(d)
+            if whole and p == gse.OPV_LIST and d and d[0] < 0xC0: p, d = gse.OPV_VOICE, z.unpack(d)
             if d is not None: out.append(f"{k} {p:04x} {l.hex()} {n} {d.hex()}")
     return out, dict(waiting=z.waiting, wrong=z.wrong, frames=u.n, packets=u.packets, bad_header=u.bad_header, bad_packet=u.bad_packet, crc_errors=u.crc_errors, dropped=u.dropped, padding=u.padding)
 def same(frames, whole=False): a, b = py(frames, whole), cpp(frames, len(next(f for f in frames if f is not None)), whole); return a == b, a
