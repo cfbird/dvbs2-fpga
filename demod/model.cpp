@@ -192,7 +192,7 @@ struct Tracker {
         for (int i = 0; i < count; i++) {
             C r = unscramble(ring[(first + i) & 2047], gr.next()); i64 an = ((a + 32768) >> 16); C y = rot({ r.re * 8, r.im * 8 }, (8192 - an - extra) & 0xFFFF); a += sl;
             i64 q[5]; demap(y, md, ks, E_ring, q); for (int b = 0; b < md.bps; b++) out.push_back((int8_t)q[b]);
-            if (fd) fprintf(fd, "%ld %ld\n", (long)y.re, (long)y.im);
+            if (fd) fprintf(fd, "%ld %ld %ld\n", (long)y.re, (long)y.im, (long)(first + i));
         }
     }
     void known(i64 ang, i64 pos2, i64 firstdata, int count) {      // a known block with its middle at pos2 / 2 has been seen: the data before it can go out

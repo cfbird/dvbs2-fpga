@@ -9,6 +9,7 @@ From the top folder:
 ```sh
 g++ -O1 -g -fsanitize=address,undefined -std=c++17 -o build/unpack_san gse/unpack.cpp
 python3 gse/check_pictures.py build/speech.opv build/pictures.pic   # the pictures
+python3 gse/check_film.py build/speech.opv build/pictures.pic       # the video; needs decoder/work/model
 python3 gse/check_sound.py build/speech.opv                     # the player
 python3 gse/check.py                                            # with tshark installed also against Wireshark's decoder
 python3 gse/through.py 32APSK-9_10 425e3 4 17.5 label=0         # mode, symbols per second, seconds, Es/N0; needs decoder/work/model
@@ -40,7 +41,7 @@ In the chip of a USRP B210: 32APSK 9/10 at roll-off 0.05, the samples stored and
 
 ## Over the air
 
-A bladeRF x40 sent 8 seconds of the voices to the B210 a few metres away at 925.1 MHz, roll-off 0.05 (2026-12-30).
+A bladeRF x40 sent the voices to the B210 a few metres away at 925.1 MHz, roll-off 0.05 (2026-12-30), 8 seconds each if nothing else is said.
 
 | Mode | Headers | Symbol rate | Width | Baseband frames right | Voice frames right |
 |---|---|---|---|---|---|
@@ -48,8 +49,11 @@ A bladeRF x40 sent 8 seconds of the voices to the B210 a few metres away at 925.
 | 32APSK 3/4 | left out | 326 ksym/s | 342 kHz | 196 of 196 | 12,736 of 12,736 |
 | 32APSK 3/4, with speech | left out | 326 ksym/s | 342 kHz | 196 of 196 | 12,736 of 12,736 |
 | 32APSK 3/4, 32 stations with [pictures](README.md#pictures) | left out | 326 ksym/s | 342 kHz | 196 of 196 | 6,368 of 6,368, and 224 of 224 pictures |
+| the same, 24 seconds, with a fade | left out | 326 ksym/s | 342 kHz | 551 of 587 | 17,994 of 19,168, and 688 of 736 pictures |
 
 No voice frame came out wrong in any of them. In the first pass 10,071 of 12,736 voice frames arrived, all of them right; 53 of 255 baseband frames were lost. They were lost in six stretches of up to 0.9 seconds, while the receiver stayed locked. Its readings in between say 17.5 to 22 dB; the same setup had shown 23 to 24 dB that morning and lost nothing, and this mode needs a little over 16 dB. So the signal most likely faded below that for moments. An interfering signal is also possible, as no recording was made that could tell. A link in this mode needs more in reserve than this one had. The second pass, a quarter of an hour later, had 4 dB more power and a mode that needs about 3 dB less; the receiver's reading of the signal stayed at its upper end all the time. In the third pass, that afternoon, one of the 64 stations was a person recorded beforehand, the others the synthesizer, and `listen.py` played that station while it came in, without a frame missing. The fourth pass, an hour later, had 32 stations with a picture a second each; one of them was a person filmed beforehand, the others were drawn. All pictures were byte for byte those that were sent.
+
+The fifth pass was recorded as samples by the B210, for [the video](README.md#a-video-of-it), and decoded afterwards, by the model and by the chip, with the same result. After 17 seconds the level went down by 5 to 17 dB for two seconds. 36 baseband frames were lost, all in that time, with 1,174 voice frames and 48 pictures; the receiver kept its lock, and nothing came out wrong. Outside of that Es/N0 was 21.4 dB. We do not know what caused the fade.
 
 ## Delay
 

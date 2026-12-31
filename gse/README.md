@@ -45,9 +45,24 @@ python3 gse/listen.py /tmp/p.gse loop=1                                     # sa
 
 `check_pictures.py` tests it: losses, damaged and mixed-up pieces, a carrier that is too slow, and the C++ receiver.
 
+## A video of it
+
+![Spectrum, waterfall and constellation on the left; on the right 32 stations, one of them large, with its sound](film.png)
+
+`film.py` makes a video of a recording: the plots, drawn by [CyberEther](https://cyberether.org), and beside them the stations with pictures and sound, all at the time they came in. The picture above is from a simulated link with a made-up fade.
+
+```sh
+python3 gse/through.py 32APSK-3_4 326e3 24 24 small=1 speech=build/speech.opv pictures=build/pictures.pic keep=build/air
+python3 gse/film.py prepare build/air.i16 build/film min=-100 max=-50
+python3 gse/film.py grab build/film                                         # opens CyberEther and films its window (X11)
+python3 gse/film.py make build/film out.mp4 listen=20,4,11                  # tracks=out.mkv: each station on a sound track of its own
+```
+
+For a signal off the air, the B210 records the samples in place of the first line: `build/dvb_b210_rx IMAGE raw 925.1e6 326e3 60 40 TX/RX build/air.i16`. `hide=1` leaves out the picture and the voice of station 1. `check_film.py` tests everything but CyberEther itself.
+
 ## Over the air
 
-A bladeRF x40 sent 8 seconds of the voices to the B210 a few metres away at 925.1 MHz, roll-off 0.05 (2026-12-30).
+A bladeRF x40 sent the voices to the B210 a few metres away at 925.1 MHz, roll-off 0.05 (2026-12-30), 8 seconds each if nothing else is said.
 
 | Mode | Headers | Symbol rate | Width | Baseband frames right | Voice frames right |
 |---|---|---|---|---|---|
@@ -55,8 +70,9 @@ A bladeRF x40 sent 8 seconds of the voices to the B210 a few metres away at 925.
 | 32APSK 3/4 | left out | 326 ksym/s | 342 kHz | 196 of 196 | 12,736 of 12,736 |
 | 32APSK 3/4, with speech | left out | 326 ksym/s | 342 kHz | 196 of 196 | 12,736 of 12,736 |
 | 32APSK 3/4, 32 stations with [pictures](#pictures) | left out | 326 ksym/s | 342 kHz | 196 of 196 | 6,368 of 6,368, and 224 of 224 pictures |
+| the same, 24 seconds, with a fade of two seconds | left out | 326 ksym/s | 342 kHz | 551 of 587 | 17,994 of 19,168, and 688 of 736 pictures |
 
-No voice frame came out wrong in any of them. In the first pass the signal most likely faded for moments; the other two had more power and a mode that needs less. In the third and the fourth, one station was a person recorded beforehand, and the player played it, and showed the pictures, while they came in. [More about these passes](results.md#over-the-air), and what was simulated and tested in the chip.
+No voice frame came out wrong in any of them. In the first pass the signal most likely faded for moments; the others had more power and a mode that needs less. In the last one the level went down by up to 17 dB for two seconds, for a reason we do not know; the receiver kept its lock, and all that was lost was lost there. From the third on, one station was a person recorded beforehand; in the third and the fourth the player played it, and showed the pictures, while they came in. [More about these passes](results.md#over-the-air), and what was simulated and tested in the chip.
 
 ## How narrow it can be
 
@@ -94,7 +110,8 @@ ROHC (RFC 5795) does the same for the IP, UDP and RTP headers and has a place in
 | `speech.py` | speech for the channels: from sound files, from the microphone, or from a synthesizer |
 | `listen.py` | the player: a page that shows all stations; click one to hear it |
 | `pictures.py` | pictures for the channels: drawn, or from a video; into pieces and back |
-| `check.py`, `check_sound.py`, `check_pictures.py` | the tests: [how to run them, and all results](results.md) |
+| `film.py` | a video of a recording, with CyberEther's plots |
+| `check.py`, `check_sound.py`, `check_pictures.py`, `check_film.py` | the tests: [how to run them, and all results](results.md) |
 
 ## Not there yet
 
