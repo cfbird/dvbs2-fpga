@@ -15,6 +15,7 @@ A bladeRF x40 sends, the B210 receives:
 | [QPSK 1/2 to 32APSK 3/4](boards/b210/README.md#16apsk-and-32apsk-in-the-fpgas-own-decoder), up to 7.2 Mbit/s | 2 Msym/s | 420 of 424 frames |
 | [Very steep edges](research/steep-edges.md), roll-off 0.05, QPSK 1/2 to 32APSK 9/10 | 425 ksym/s, 446 kHz wide | 147 of 151 frames |
 | [64 voice channels in one carrier](gse/), 32APSK 3/4 | 326 ksym/s, 342 kHz wide | 12,736 of 12,736 voice frames |
+| [32 voice channels with a picture every second](gse/#pictures), 32APSK 3/4 | 326 ksym/s, 342 kHz wide | 6,368 of 6,368 voice frames, 224 of 224 pictures |
 
 In the first two, only the first frame of each burst is missing; the receiver needs it to find the signal. Everything that came out was exactly as sent. These were short passes over a few metres indoors with a strong signal, so they say nothing about range or fading. How it does in noise is known [from the exact model](docs/receiver.md#16apsk-and-32apsk): in 16APSK and 32APSK, none of 120 frames was lost 0.4 dB above the standard's ideal figure, in any of the eight modes tried.
 

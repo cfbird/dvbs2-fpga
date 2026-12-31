@@ -1,6 +1,6 @@
 # Many voices in one carrier
 
-64 [Opulent Voice](https://github.com/OpenResearchInstitute/interlocutor) channels in one DVB-S2 carrier, and a player to listen to them. With 32APSK 3/4 and a roll-off of 0.05 they fit into 342 kHz, and that has been received over the air without an error. Or [32 channels with a picture every second](#pictures) in the same width; that has been through the chip, not over the air yet.
+64 [Opulent Voice](https://github.com/OpenResearchInstitute/interlocutor) channels in one DVB-S2 carrier, and a player to listen to them. With 32APSK 3/4 and a roll-off of 0.05 they fit into 342 kHz, and that has been received over the air without an error. Or [32 channels with a picture every second](#pictures) in the same width, received without an error too.
 
 ![The player's page: 64 stations with their sound levels, one of them chosen](player.png)
 
@@ -47,15 +47,16 @@ python3 gse/listen.py /tmp/p.gse loop=1                                     # sa
 
 ## Over the air
 
-A bladeRF x40 sent 8 seconds of the 64 voices to the B210 a few metres away at 925.1 MHz, roll-off 0.05 (2026-12-30).
+A bladeRF x40 sent 8 seconds of the voices to the B210 a few metres away at 925.1 MHz, roll-off 0.05 (2026-12-30).
 
 | Mode | Headers | Symbol rate | Width | Baseband frames right | Voice frames right |
 |---|---|---|---|---|---|
 | 32APSK 9/10 | whole | 425 ksym/s | 446 kHz | 202 of 255 | 10,071 of 12,736 |
 | 32APSK 3/4 | left out | 326 ksym/s | 342 kHz | 196 of 196 | 12,736 of 12,736 |
 | 32APSK 3/4, with speech | left out | 326 ksym/s | 342 kHz | 196 of 196 | 12,736 of 12,736 |
+| 32APSK 3/4, 32 stations with [pictures](#pictures) | left out | 326 ksym/s | 342 kHz | 196 of 196 | 6,368 of 6,368, and 224 of 224 pictures |
 
-No voice frame came out wrong in any of them. In the first pass the signal most likely faded for moments; the other two had more power and a mode that needs less. In the third, one station was a person recorded beforehand, and the player played it while it came in. [More about these passes](results.md#over-the-air), and what was simulated and tested in the chip.
+No voice frame came out wrong in any of them. In the first pass the signal most likely faded for moments; the other two had more power and a mode that needs less. In the third and the fourth, one station was a person recorded beforehand, and the player played it, and showed the pictures, while they came in. [More about these passes](results.md#over-the-air), and what was simulated and tested in the chip.
 
 ## How narrow it can be
 
@@ -99,6 +100,6 @@ ROHC (RFC 5795) does the same for the IP, UDP and RTP headers and has a place in
 
 - The unpacking runs on the computer, not in the FPGA.
 - Nothing sends from a microphone or a camera live; recordings only.
-- Pictures have not been over the air. Moving pictures would fit too: a try with 17 kbit/s gave 5 a second at 240 x 180, but one lost piece would spoil the next seconds.
+- Moving pictures would fit too: a try with 17 kbit/s gave 5 a second at 240 x 180, but one lost piece would spoil the next seconds.
 - All the passes over the air went a few metres.
 - The layout follows ORI's published plan (one packet for each voice frame, the callsign as label, a directory once a second), but nobody at ORI has checked it. `check.py` compares it with Wireshark's decoder.
